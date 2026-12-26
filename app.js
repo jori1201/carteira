@@ -44,6 +44,11 @@ const IN = [['Salário', 'work'], ['Extra', 'plus'], ['Prenda', 'gift'], ['Reemb
 const cats = k => k === 'in' ? IN : [...OUT, ...S.cats.filter(c => !OUT.some(o => o[0] === c)).map(c => [c, 'tag'])];
 const icon = t => (cats(t.k).find(c => c[0] === t.c) || [0, 'tag'])[1];
 
+// Cotações automáticas: o GitHub Actions publica-as no ramo "cotacoes" (ver scripts/cotacoes.mjs). Ficam fora das cópias de segurança.
+const QURL = 'https://raw.githubusercontent.com/jori1201/carteira/cotacoes/cotacoes.json', QKEY = 'carteira-cotacoes';
+const AUTO = [['IE00BFMXXD54', 'Vanguard S&P 500 (VUAA)']];
+let Q = {}, qFail = false, qLast = 0, stale = false;
+
 let S = blank(), tab = 'home', month = today().slice(0, 7), q = '', kind = 'all', lastDate = today();
 let broken = false;
 const save = () => {
@@ -68,7 +73,7 @@ function check(o) {
   n.tx = arr(o.tx).filter(t => D.test(t.d) && ok(t.a)).map(t => ({...id(t), k: t.k === 'in' ? 'in' : 'out', a: Math.round(t.a), c: String(t.c), d: t.d, n: String(t.n ?? ''), ...(t.b && {b: String(t.b), m: String(t.m)})}));
   n.bills = arr(o.bills).filter(b => ok(b.a) && b.day >= 1 && b.day <= 31 && /^\d{4}-\d\d$/.test(b.from)).map(b => ({...id(b), n: String(b.n), a: Math.round(b.a), c: String(b.c), day: Math.round(b.day), from: b.from, to: /^\d{4}-\d\d$/.test(b.to) ? b.to : ''}));
   n.rec = arr(o.rec).filter(r => ok(r.a) && ok(r.day) && /^\d{4}-\d\d$/.test(r.next)).map(r => ({...id(r), k: r.k === 'in' ? 'in' : 'out', a: Math.round(r.a), c: String(r.c), n: String(r.n ?? ''), day: r.day, next: r.next}));
-  n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name)}));
+  n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name), isin: AUTO.some(a => a[0] === h.isin) ? h.isin : ''}));
   n.ops = arr(o.ops).filter(x => D.test(x.d) && ok(x.q) && ok(x.p)).map(x => ({...id(x), h: String(x.h), k: x.k === 's' ? 's' : 'b', d: x.d, q: x.q, p: x.p, cash: !!x.cash}));
   n.prices = arr(o.prices).filter(x => D.test(x.d) && ok(x.p)).map(x => ({...id(x), h: String(x.h), d: x.d, p: x.p}));
   for (const [k, v] of Object.entries(o.budgets || {})) if (ok(v) && v > 0) n.budgets[k] = Math.round(v);
@@ -97,9 +102,11 @@ const mTx = (ym, k) => S.tx.filter(t => t.d.startsWith(ym) && (!k || t.k === k))
 const mSum = (ym, k) => sum(mTx(ym, k), t => t.a);
 const byCat = ym => { const m = {}; for (const t of mTx(ym, 'out')) m[t.c] = (m[t.c] || 0) + t.a; return Object.entries(m).sort((a, b) => b[1] - a[1]); };
 // Último preço conhecido até à data (atualizações e compras; no mesmo dia vale o registo mais recente).
+const quote = (isin, d) => { const q = Q[isin]; if (!q) return null; let k = ''; for (const x in q.h) if (x <= d && x > k) k = x; return k && {d: k, p: q.h[k], u: k === q.last ? q.t * 1000 : Infinity, auto: true, live: k === q.last}; };
 const priceAt = (h, d) => {
-  let best = null;
-  for (const x of [...S.ops, ...S.prices]) if (x.h === h && x.d <= d && (!best || x.d > best.d || (x.d === best.d && x.u >= best.u))) best = x;
+  let best = quote(S.hold.find(x => x.id === h)?.isin, d);
+  // Com cotação, as compras deixam de servir de preço; um preço escrito à mão só vale se for mais recente.
+  for (const x of best ? S.prices : [...S.ops, ...S.prices]) if (x.h === h && x.d <= d && (!best || x.d > best.d || (x.d === best.d && x.u >= best.u))) best = x;
   return best;
 };
 const unitsAt = (h, d) => sum(S.ops.filter(o => o.h === h && o.d <= d), o => o.k === 's' ? -o.q : o.q);
@@ -109,6 +116,13 @@ function stats(h) {
   const t = today(), prev = addM(t.slice(0, 7), -1), end = prev + '-' + p2(lastDay(prev));
   const val = valueAt(h, t), net = netAt(h, t), bought = sum(S.ops.filter(o => o.h === h && o.k === 'b' && o.d <= t), cost);
   return {val, net, bought, gain: val - net, month: (val - net) - (valueAt(h, end) - netAt(h, end))};
+}
+// Ganho da última sessão da bolsa, só dos ativos com cotação automática.
+function session() {
+  let g = 0, day = '';
+  for (const h of S.hold) { const q = Q[h.isin]; if (!q || q.last > today() || unitsAt(h.id, q.last) <= 0) continue; const prev = Object.keys(q.h).filter(d => d < q.last).sort().pop(); if (!prev) continue;
+    g += (valueAt(h.id, q.last) - netAt(h.id, q.last)) - (valueAt(h.id, prev) - netAt(h.id, prev)); if (q.last > day) day = q.last; }
+  return day && {g, day};
 }
 const total = () => S.hold.map(h => stats(h.id)).reduce((a, s) => { for (const k in a) a[k] += s[k]; return a; }, {val: 0, net: 0, bought: 0, gain: 0, month: 0});
 
@@ -167,14 +181,19 @@ const V = {
       : `<div class="empty"><h2>Define um limite</h2><p>Escolhe uma categoria e quanto queres gastar, no máximo, por mês.</p><button class="btn" data-a="budget">Criar orçamento</button></div>`}</div>`;
   },
   invest() {
-    const t = total(), g = (c, b) => `${sgn(c)}${b ? ` (${pct(c / b)})` : ''}`;
+    const t = total(), ses = session(), g = (c, b) => `${sgn(c)}${b ? ` (${pct(c / b)})` : ''}`;
     return `<header class="hero"><div class="wrap">${top('Investimentos')}${bigEur(t.val)}<p class="sub">Investido: ${eur(t.net)}</p>
-      ${S.ops.length ? `<div class="pair"><div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
+      ${S.ops.length ? `<div class="pair">${ses ? `<div><span>${ses.day === today() ? 'Ganho hoje' : 'Última sessão, ' + dShort(ses.day)}</span><b>${sgn(ses.g)}</b></div>` : ''}<div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
       ${S.ops.length ? `<section><div class="hd"><h2>Evolução</h2><span class="mute" id="tip" aria-live="polite"></span></div><div class="chart"><svg id="line" role="img" aria-label="Valor da carteira e dinheiro investido nos últimos 12 meses"></svg></div><div class="leg"><span>Valor</span><span>Investido</span></div></section>` : ''}
-      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${dec(u)} un.${p ? ` · preço de ${dt(p.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'})}` : ''}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">Atualizar preço</button><button data-a="op" data-h="${esc(h.id)}">Comprar ou vender</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
+      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">${h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">Comprar ou vender</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
       : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}</section></div>`;
   }
 };
+function qNote() {
+  const l = S.hold.filter(h => h.isin); if (!l.length) return S.hold.length && !S.demo ? '<p class="mute">Para o preço se atualizar sozinho, toca no ativo e escolhe a cotação automática.</p>' : '';
+  const old = l.some(h => !Q[h.isin] || (dt(today()) - dt(Q[h.isin].last)) / 864e5 > 5);
+  return `<p class="mute">${qFail ? 'Sem ligação às cotações. A mostrar o último preço guardado.' : old ? 'A cotação automática está parada há alguns dias. Podes escrever o preço à mão.' : 'Cotação automática, com algum atraso.'}</p>`;
+}
 function rows() {
   const f = q.trim().toLowerCase(), l = sorted(mTx(month, kind === 'all' ? '' : kind)).filter(t => !f || (t.c + ' ' + t.n + ' ' + inp(t.a)).toLowerCase().includes(f));
   let d = '';
@@ -208,6 +227,7 @@ let submit = null;
 const head = t => `<div class="hd"><h2 id="sheet-title">${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
 function open(html, fn) { submit = fn; sheet.innerHTML = fn ? `<form novalidate autocomplete="off">${html}<p class="err" role="alert" hidden></p><button class="btn">Guardar</button><div id="extra"></div></form>` : `<div class="pad">${html}</div>`; fit(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const extra = h => { $('#extra').innerHTML = h; };
+const autoSel = v => `<label class="f"><span>Cotação automática</span><select id="f-isin" name="isin">${[...AUTO, ['', 'Não, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
 const moneyIn = (v, l) => `<label class="money"><input id="a" name="a" inputmode="decimal" placeholder="0,00" aria-label="${l}" value="${v}">€</label>`;
 const field = (l, n, v = '', a = 'type="text"') => `<label class="f"><span>${l}</span><input id="f-${n}" name="${n}" value="${esc(v)}" ${a}></label>`;
 const segs = (n, o, v) => `<div class="seg">${o.map(([k, l]) => `<button type="button" data-a="seg" data-n="${n}" data-k="${k}" aria-pressed="${k === v}">${l}</button>`).join('')}</div><input type="hidden" name="${n}" value="${v}">`;
@@ -229,10 +249,10 @@ function txSheet(t) {
   if (t) extra(`<button type="button" class="btn bad" data-a="del" data-l="tx" data-id="${esc(t.id)}">Apagar movimento</button>`); else setTimeout(() => $('#a')?.focus(), 50);
 }
 function opSheet(o, h) {
-  const hs = S.hold.map(x => [x.id, x.name]), hid = o?.h ?? h ?? hs[0]?.[0] ?? '', lp = hid && priceAt(hid, today());
+  const hs = S.hold.map(x => [x.id, x.name]), hid = o?.h ?? h ?? hs[0]?.[0] ?? '', lp = hid && priceAt(hid, today()), fresh = AUTO.find(a => !S.hold.some(x => x.isin === a[0])) || ['', ''];
   open(head(o ? 'Editar operação' : 'Nova operação') + segs('k', [['b', 'Compra'], ['s', 'Venda']], o?.k || 'b') + moneyIn(o ? inp(cost(o)) : '', 'Valor total em euros') +
     (hs.length ? `<label class="f"><span>Ativo</span><select id="f-h" name="h">${hs.map(([i, n]) => `<option value="${esc(i)}" ${i === hid ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${hid ? '' : 'selected'}>Novo ativo…</option></select></label>` : '<input type="hidden" name="h" value="">') +
-    `<div id="nw" ${hid ? 'hidden' : ''}>${field('Nome do ativo', 'name', '', 'type="text" placeholder="Ex.: S&P 500 (VUAA)"')}</div>` +
+    `<div id="nw" ${hid ? 'hidden' : ''}>${autoSel(fresh[0])}${field('Nome do ativo', 'name', fresh[1], 'type="text" placeholder="Ex.: S&P 500 (VUAA)"')}</div>` +
     `<div class="two">${field('Preço por unidade (€)', 'p', o ? String(o.p).replace('.', ',') : lp ? String(lp.p).replace('.', ',') : '', 'inputmode="decimal" placeholder="0,00"')}${field('Data', 'd', o?.d || today(), 'type="date"')}</div><p class="mute" id="calc" style="margin-top:12px"></p>
     <label class="ck">Contar no saldo disponível<input type="checkbox" name="cash" ${!o || o.cash ? 'checked' : ''}></label>`,
     f => {
@@ -244,17 +264,22 @@ function opSheet(o, h) {
       // Nenhuma data pode ficar com unidades negativas.
       const all = [...S.ops.filter(x => x.id !== r.id), r];
       for (const hh of new Set([nid, o?.h])) for (const s of all.filter(x => x.h === hh && x.k === 's')) need(sum(all.filter(x => x.h === hh && x.d <= s.d), x => x.k === 's' ? -x.q : x.q) > -1e-6, 'Não tinhas unidades suficientes para essa venda.');
-      if (!id) put('hold', {id: nid, name: f.name.trim()});
+      if (!id) put('hold', {id: nid, name: f.name.trim(), isin: f.isin});
       put('ops', r); return o ? 'Operação atualizada.' : 'Operação guardada.';
     });
-  calc();
+  $('#f-p').dataset.auto = o ? '' : '1'; suggest(); calc();
   if (o) extra(`<button type="button" class="btn bad" data-a="del" data-l="ops" data-id="${esc(o.id)}">Apagar operação</button>`);
 }
+// Sugere o preço do dia escolhido, enquanto a pessoa não escrever o seu.
+function suggest() {
+  const p = $('#f-p'), h = sheet.querySelector('[name=h]'), d = $('#f-d')?.value; if (!p?.dataset.auto || !h || !d) return;
+  const x = h.value ? priceAt(h.value, d) : quote($('#f-isin').value, d); p.value = x ? String(x.p).replace('.', ',') : '';
+}
 const fit = () => { const a = $('#a'); if (a) a.style.width = Math.max(4, a.value.length) * .56 + .25 + 'em'; };
-const calc = () => { fit(); const c = $('#calc'); if (!c) return; const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades.` : 'As unidades são calculadas a partir do valor e do preço.'; };
+const calc = () => { fit(); const c = $('#calc'); if (!c) return; const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades. Confirma o preço que pagaste na corretora.` : 'As unidades são calculadas a partir do valor e do preço.'; };
 function holdSheet(h) {
   const l = sorted(S.ops.filter(o => o.h === h.id));
-  open(head(esc(h.name)) + field('Nome', 'name', h.name) , f => { need(f.name.trim(), 'Escreve um nome.'); put('hold', {...h, name: f.name.trim()}); return 'Nome guardado.'; });
+  open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
   extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')} · ${dec(o.q)} un. a ${dec(o.p)} €</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
 }
 function settings() {
@@ -342,7 +367,9 @@ const A = {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b.dataset, b); else if (e.target === sheet) sheet.close(); });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { q = e.target.value; $('#rows').innerHTML = rows(); }
-  if (e.target.id === 'f-h') { $('#nw').hidden = !!e.target.value; const p = e.target.value && priceAt(e.target.value, today()); $('#f-p').value = p ? String(p.p).replace('.', ',') : ''; }
+  if (e.target.id === 'f-h') { $('#nw').hidden = !!e.target.value; $('#f-p').dataset.auto = '1'; }
+  if (e.target.id === 'f-isin' && $('#nw')) { const n = $('#f-name'), v = AUTO.find(a => a[0] === e.target.value); if (!n.value || AUTO.some(a => a[1] === n.value)) n.value = v ? v[1] : ''; $('#f-p').dataset.auto = '1'; }
+  if (e.target.id === 'f-p') e.target.dataset.auto = ''; else if (['f-h', 'f-isin', 'f-d'].includes(e.target.id)) suggest();
   const er = sheet.querySelector('.err'); if (er) er.hidden = true;
   calc();
 });
@@ -371,9 +398,34 @@ function sample() {
   return s;
 }
 
+/* ---------- cotações ---------- */
+function takeQ(o) {
+  if (o?.v !== 1) throw Error('formato');
+  const D = /^\d{4}-\d\d-\d\d$/, n = {...Q};
+  for (const [isin] of AUTO) {
+    const q = o.q?.[isin]; if (!q || !(q.t > 0) || (Q[isin] && q.t < Q[isin].t)) continue;
+    const h = {...Q[isin]?.h}; for (const [d, p] of Object.entries(q.h || {})) if (D.test(d) && Number.isFinite(p) && p > 0) h[d] = p;
+    const last = Object.keys(h).sort().pop(); if (last) n[isin] = {t: q.t, h, last};
+  }
+  Q = n;
+}
+async function quotes() {
+  if (Date.now() - qLast < 240000 || !S.hold.some(h => h.isin) && Object.keys(Q).length && Date.now() - qLast < 3600000) return;
+  qLast = Date.now(); const was = JSON.stringify(Q) + qFail;
+  try {
+    const r = await fetch(QURL, {cache: 'no-cache', signal: AbortSignal.timeout?.(15000)}); if (!r.ok) throw Error(r.status);
+    takeQ(await r.json()); qFail = false; try { localStorage.setItem(QKEY, JSON.stringify({v: 1, q: Q})); } catch {}
+  } catch { qFail = true; qLast = Date.now() - 180000; }
+  if (JSON.stringify(Q) + qFail !== was) { if (sheet.open) stale = true; else if (tab === 'home' || tab === 'invest') draw(); }
+}
+sheet.addEventListener('close', () => { if (stale) { stale = false; draw(); } });
+
 /* ---------- arranque ---------- */
+try { takeQ(JSON.parse(localStorage.getItem(QKEY))); } catch {}
 load(); recurring(); draw();
 let day = today();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) quotes(); });
+if (!DEMO) { quotes(); setInterval(() => { if (!document.hidden) quotes(); }, 60000); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && day !== today()) { day = lastDate = today(); month = day.slice(0, 7); recurring(); if (!sheet.open) draw(); } });
 const ro = new ResizeObserver(line); ro.observe(view);
 if (!DEMO && 'serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.storage?.persist?.().catch(() => {}); }

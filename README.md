@@ -12,3 +12,7 @@ Os dados registados ficam só no aparelho de quem usa a app. Este repositório t
 ## Alterar
 
 Não há passo de compilação: são ficheiros HTML, CSS e JavaScript. Ao mudar qualquer ficheiro, mudar também a versão (`V`) no início de `sw.js`, para os aparelhos receberem a atualização.
+
+## Cotações
+
+A tarefa `.github/workflows/cotacoes.yml` corre em dias úteis, durante o horário da Xetra, e publica os preços no ramo `cotacoes`. Para juntar um ETF, acrescentar o ISIN em `scripts/cotacoes.mjs` e em `AUTO`, no `app.js`.
