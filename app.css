@@ -116,3 +116,4 @@ dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:1
 .msg{min-height:24px;margin-bottom:14px}.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .keys button{height:72px;border-radius:24px;background:#ffffff24;font-size:28px;font-weight:600}.keys button:active{background:#ffffff4d}.keys .txt{background:none;font-size:16px}
 #sheet-title{outline:0}
+.f[hidden]{display:none}

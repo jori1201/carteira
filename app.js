@@ -2,7 +2,7 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
-const VERSION = 5; // igual ao número em sw.js
+const VERSION = 6; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
@@ -48,6 +48,8 @@ const icon = t => (cats(t.k).find(c => c[0] === t.c) || [0, 'tag'])[1];
 // Cotações automáticas: o GitHub Actions publica-as no ramo "cotacoes" (ver scripts/cotacoes.mjs). Ficam fora das cópias de segurança.
 const QURL = 'https://raw.githubusercontent.com/jori1201/carteira/cotacoes/cotacoes.json', QKEY = 'carteira-cotacoes';
 const AUTO = [['IE00BFMXXD54', 'Vanguard S&P 500 (VUAA)']];
+// Ativos sem unidades visíveis (Certificados de Aforro, depósitos): a pessoa escreve só o valor total.
+const TOTAL = 'VALOR', KINDS = [...AUTO, [TOTAL, 'Certificados de Aforro']], byTotal = id => S.hold.find(x => x.id === id)?.isin === TOTAL;
 let Q = {}, qFail = false, qLast = 0, stale = false;
 
 let S = blank(), tab = 'home', month = today().slice(0, 7), q = '', kind = 'all', lastDate = today();
@@ -75,7 +77,7 @@ function check(o) {
   n.bills = arr(o.bills).filter(b => ok(b.a) && b.day >= 1 && b.day <= 31 && /^\d{4}-\d\d$/.test(b.from)).map(b => ({...id(b), n: String(b.n), a: Math.round(b.a), c: String(b.c), day: Math.round(b.day), from: b.from, to: /^\d{4}-\d\d$/.test(b.to) ? b.to : ''}));
   n.rec = arr(o.rec).filter(r => ok(r.a) && ok(r.day) && /^\d{4}-\d\d$/.test(r.next)).map(r => ({...id(r), k: r.k === 'in' ? 'in' : 'out', a: Math.round(r.a), c: String(r.c), n: String(r.n ?? ''), day: r.day, next: r.next}));
   n.goals = arr(o.goals).filter(g => ok(g.a) && g.a > 0 && ok(g.s)).map(g => ({...id(g), n: String(g.n), a: Math.round(g.a), s: Math.max(0, Math.round(g.s)), by: /^\d{4}-\d\d$/.test(g.by) ? g.by : ''}));
-  n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name), isin: AUTO.some(a => a[0] === h.isin) ? h.isin : ''}));
+  n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name), isin: KINDS.some(a => a[0] === h.isin) ? h.isin : ''}));
   n.ops = arr(o.ops).filter(x => D.test(x.d) && ok(x.q) && ok(x.p)).map(x => ({...id(x), h: String(x.h), k: x.k === 's' ? 's' : 'b', d: x.d, q: x.q, p: x.p, cash: !!x.cash}));
   n.prices = arr(o.prices).filter(x => D.test(x.d) && ok(x.p)).map(x => ({...id(x), h: String(x.h), d: x.d, p: x.p}));
   for (const [k, v] of Object.entries(o.budgets || {})) if (ok(v) && v > 0) n.budgets[k] = Math.round(v);
@@ -216,12 +218,12 @@ const V = {
     return `<header class="hero"><div class="wrap">${top('Investimentos')}${bigEur(t.val)}<p class="sub">Investido: ${eur(t.net)}</p>
       ${S.ops.length ? `<div class="pair">${ses ? `<div><span>${ses.day === today() ? 'Ganho hoje' : 'Última sessão, ' + dShort(ses.day)}</span><b>${sgn(ses.g)}</b></div>` : ''}<div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
       ${S.ops.length ? `<section><div class="hd"><h2>Evolução</h2><span class="mute" id="tip" aria-live="polite"></span></div><div class="chart"><svg id="line" role="img" aria-label="Valor da carteira e dinheiro investido nos últimos 12 meses"></svg></div><div class="leg"><span>Valor</span><span>Investido</span></div></section>` : ''}
-      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">${h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">Comprar ou vender</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
+      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${h.isin === TOTAL ? (p ? 'Valor a ' + dShort(p.d) : '') : `${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}`}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">${h.isin === TOTAL ? 'Atualizar valor' : h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">${h.isin === TOTAL ? 'Reforçar ou levantar' : 'Comprar ou vender'}</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
       : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}<button class="btn alt" data-a="sim">Simular o futuro</button></section></div>`;
   }
 };
 function qNote() {
-  const l = S.hold.filter(h => h.isin); if (!l.length) return S.hold.length && !S.demo ? '<p class="mute">Para o preço se atualizar sozinho, toca no ativo e escolhe a cotação automática.</p>' : '';
+  const l = S.hold.filter(h => h.isin && h.isin !== TOTAL); if (!l.length) return S.hold.some(h => !h.isin) && !S.demo ? '<p class="mute">Para o preço se atualizar sozinho, toca no ativo e escolhe a cotação automática, se existir.</p>' : '';
   const old = l.some(h => !Q[h.isin] || (dt(today()) - dt(Q[h.isin].last)) / 864e5 > 5);
   return `<p class="mute">${qFail ? 'Sem ligação às cotações. A mostrar o último preço guardado.' : old ? 'A cotação automática está parada há alguns dias. Podes escrever o preço à mão.' : 'Cotação automática, com algum atraso.'}</p>`;
 }
@@ -262,7 +264,7 @@ let submit = null, locked = false;
 const head = t => `<div class="hd"><h2 id="sheet-title" tabindex="-1" autofocus>${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
 function open(html, fn) { submit = fn; sheet.innerHTML = fn ? `<form novalidate autocomplete="off">${html}<p class="err" role="alert" hidden></p><button class="btn">Guardar</button><div id="extra"></div></form>` : `<div class="pad">${html}</div>`; fit(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const extra = h => { $('#extra').innerHTML = h; };
-const autoSel = v => `<label class="f"><span>Cotação automática</span><select id="f-isin" name="isin">${[...AUTO, ['', 'Não, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+const autoSel = v => `<label class="f"><span>Tipo de investimento</span><select id="f-isin" name="isin">${[...AUTO.map(a => [a[0], a[1] + ', cotação automática']), [TOTAL, 'Certificados de Aforro ou depósito'], ['', 'Outro, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
 const moneyIn = (v, l) => `<label class="money"><input id="a" name="a" inputmode="decimal" placeholder="0,00" aria-label="${l}" value="${v}">€</label>`;
 const field = (l, n, v = '', a = 'type="text"') => `<label class="f"><span>${l}</span><input id="f-${n}" name="${n}" value="${esc(v)}" ${a}></label>`;
 const segs = (n, o, v) => `<div class="seg">${o.map(([k, l]) => `<button type="button" data-a="seg" data-n="${n}" data-k="${k}" aria-pressed="${k === v}">${l}</button>`).join('')}</div><input type="hidden" name="${n}" value="${v}">`;
@@ -288,10 +290,10 @@ function opSheet(o, h) {
   open(head(o ? 'Editar operação' : 'Nova operação') + segs('k', [['b', 'Compra'], ['s', 'Venda']], o?.k || 'b') + moneyIn(o ? inp(cost(o)) : '', 'Valor total em euros') +
     (hs.length ? `<label class="f"><span>Ativo</span><select id="f-h" name="h">${hs.map(([i, n]) => `<option value="${esc(i)}" ${i === hid ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${hid ? '' : 'selected'}>Novo ativo…</option></select></label>` : '<input type="hidden" name="h" value="">') +
     `<div id="nw" ${hid ? 'hidden' : ''}>${autoSel(fresh[0])}${field('Nome do ativo', 'name', fresh[1], 'type="text" placeholder="Ex.: S&P 500 (VUAA)"')}</div>` +
-    `<div class="two">${field('Preço por unidade (€)', 'p', o ? String(o.p).replace('.', ',') : lp ? String(lp.p).replace('.', ',') : '', 'inputmode="decimal" placeholder="0,00"')}${field('Data', 'd', o?.d || today(), 'type="date"')}</div><p class="mute" id="calc" style="margin-top:12px"></p>
+    `<div class="two" id="pd">${field('Preço por unidade (€)', 'p', o ? String(o.p).replace('.', ',') : lp ? String(lp.p).replace('.', ',') : '', 'inputmode="decimal" placeholder="0,00"')}${field('Data', 'd', o?.d || today(), 'type="date"')}</div><p class="mute" id="calc" style="margin-top:12px"></p>
     <label class="ck">Contar no saldo disponível<input type="checkbox" name="cash" ${!o || o.cash ? 'checked' : ''}></label>`,
     f => {
-      const a = num(f.a, true), p = num(f.p); let id = f.h;
+      const a = num(f.a, true), tot = f.h ? byTotal(f.h) : f.isin === TOTAL, p = !tot ? num(f.p) : o && f.h === o.h && f.d === o.d ? o.p : (f.h && priceAt(f.h, f.d || today())?.p) || 1; let id = f.h;
       need(a > 0, 'Escreve o valor total da operação.'); need(p > 0, 'Escreve o preço por unidade.'); need(f.d, 'Escolhe a data.'); need(f.d <= today(), 'A data não pode ser no futuro.');
       need(id || f.name.trim(), 'Escreve o nome do ativo.');
       const qn = o && p === o.p && Math.round(a * 100) === cost(o) ? o.q : a / p;
@@ -311,11 +313,12 @@ function suggest() {
   const x = h.value ? priceAt(h.value, d) : quote($('#f-isin').value, d); p.value = x ? String(x.p).replace('.', ',') : '';
 }
 const fit = () => { const a = $('#a'); if (a) a.style.width = Math.max(4, a.value.length) * .56 + .25 + 'em'; };
-const calc = () => { fit(); const c = $('#calc'); if (!c) return; const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades. Confirma o preço que pagaste na corretora.` : 'As unidades são calculadas a partir do valor e do preço.'; };
+const isTotal = () => { const h = sheet.querySelector('[name=h]'); return h?.value ? byTotal(h.value) : $('#f-isin')?.value === TOTAL; };
+const calc = () => { fit(); const c = $('#calc'); if (!c) return; const T = isTotal(); $('#f-p').closest('label').hidden = T; $('#pd').classList.toggle('two', !T); if (T) { c.textContent = 'Escreve o dinheiro que lá puseste. Os juros entram depois, em «Atualizar valor».'; return; } const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades. Confirma o preço que pagaste na corretora.` : 'As unidades são calculadas a partir do valor e do preço.'; };
 function holdSheet(h) {
   const l = sorted(S.ops.filter(o => o.h === h.id));
   open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
-  extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')} · ${dec(o.q)} un. a ${dec(o.p)} €</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
+  extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${h.isin === TOTAL ? (o.k === 's' ? 'Levantamento' : 'Reforço') : o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')}${h.isin === TOTAL ? '' : ` · ${dec(o.q)} un. a ${dec(o.p)} €`}</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
 }
 function simulate() {
   const c = num($('#f-c0').value, true), m = num($('#f-pm').value, true), y = Number($('#f-y').value), o = $('#simout'); $('#yl').textContent = y === 1 ? '1 ano' : y + ' anos';
@@ -395,7 +398,14 @@ const A = {
   tx(d) { txSheet(S.tx.find(t => t.id === d.id)); }, op(d) { opSheet(null, d.h); }, 'op-edit'(d) { opSheet(S.ops.find(o => o.id === d.id)); }, hold(d) { holdSheet(S.hold.find(h => h.id === d.id)); },
   seg(d, b) { b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); sheet.querySelector(`[name="${d.n}"]`).value = d.k; if ($('#chips')) $('#chips').innerHTML = chips(d.k); },
   price(d) {
-    const h = S.hold.find(x => x.id === d.id), p = priceAt(h.id, today());
+    const h = S.hold.find(x => x.id === d.id), p = priceAt(h.id, today()), un = unitsAt(h.id, today());
+    if (h.isin === TOTAL) {
+      if (un <= 1e-6) return toast('Regista primeiro quanto lá puseste.');
+      return open(head('Atualizar valor') + `<p class="mute">${esc(h.name)}. Quanto vale ao todo, já com os juros?</p>` + moneyIn(inp(valueAt(h.id, today())), 'Valor atual em euros'), f => {
+        const v = num(f.a, true); need(v > 0, 'Escreve o valor atual, por exemplo 1025,40.'); const t = today(), old = S.prices.find(x => x.h === h.id && x.d === t);
+        put('prices', {id: old?.id || uid(), h: h.id, d: t, p: v / un}); return 'Valor atualizado.';
+      });
+    }
     open(head('Atualizar preço') + `<p class="mute">${esc(h.name)}</p>` + field('Preço atual por unidade (€)', 'p', p ? String(p.p).replace('.', ',') : '', 'inputmode="decimal"'), f => {
       const v = num(f.p); need(v > 0, 'Escreve o preço atual.'); const t = today(), old = S.prices.find(x => x.h === h.id && x.d === t);
       put('prices', {id: old?.id || uid(), h: h.id, d: t, p: v}); return 'Preço atualizado.';
@@ -476,7 +486,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { q = e.target.value; $('#rows').innerHTML = rows(); }
   if (e.target.id === 'f-h') { $('#nw').hidden = !!e.target.value; $('#f-p').dataset.auto = '1'; }
-  if (e.target.id === 'f-isin' && $('#nw')) { const n = $('#f-name'), v = AUTO.find(a => a[0] === e.target.value); if (!n.value || AUTO.some(a => a[1] === n.value)) n.value = v ? v[1] : ''; $('#f-p').dataset.auto = '1'; }
+  if (e.target.id === 'f-isin' && $('#nw')) { const n = $('#f-name'), v = KINDS.find(a => a[0] === e.target.value); if (!n.value || KINDS.some(a => a[1] === n.value)) n.value = v ? v[1] : ''; $('#f-p').dataset.auto = '1'; }
   if (e.target.id === 'f-p') e.target.dataset.auto = ''; else if (['f-h', 'f-isin', 'f-d'].includes(e.target.id)) suggest();
   if ($('#simout')) return simulate();
   const er = sheet.querySelector('.err'); if (er) er.hidden = true;
