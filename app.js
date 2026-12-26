@@ -2,6 +2,7 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
+const VERSION = 5; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
@@ -258,7 +259,7 @@ function plot(el, tip, pts) {
 
 /* ---------- folhas ---------- */
 let submit = null, locked = false;
-const head = t => `<div class="hd"><h2 id="sheet-title">${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
+const head = t => `<div class="hd"><h2 id="sheet-title" tabindex="-1" autofocus>${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
 function open(html, fn) { submit = fn; sheet.innerHTML = fn ? `<form novalidate autocomplete="off">${html}<p class="err" role="alert" hidden></p><button class="btn">Guardar</button><div id="extra"></div></form>` : `<div class="pad">${html}</div>`; fit(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const extra = h => { $('#extra').innerHTML = h; };
 const autoSel = v => `<label class="f"><span>Cotação automática</span><select id="f-isin" name="isin">${[...AUTO, ['', 'Não, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
@@ -339,7 +340,7 @@ function keypad(m, msg = '') {
   el.innerHTML = `<div><h1>${t}</h1><p class="dots" aria-hidden="true">${'<i></i>'.repeat(4)}</p><p class="msg" role="alert">${msg}</p><div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<button data-a="key" data-k="${k}">${k}</button>`).join('')}<button class="txt" data-a="${m === 'open' ? 'forgot' : 'key'}" data-k="esc">${m === 'open' ? 'Esqueci-me' : 'Cancelar'}</button><button data-a="key" data-k="0">0</button><button class="txt" data-a="key" data-k="del">Apagar</button></div></div>`;
   el.hidden = false; view.inert = $('#tabs').inert = true;
 }
-function unlock() { locked = false; mode = ''; $('#lock').hidden = true; $('#lock').innerHTML = ''; view.inert = $('#tabs').inert = false; draw(); }
+function unlock() { locked = false; mode = ''; sheet.dispatchEvent(new Event('close')); $('#lock').hidden = true; $('#lock').innerHTML = ''; view.inert = $('#tabs').inert = false; draw(); }
 async function press(k) {
   if (busy || !mode) return;
   if (k === 'esc') return unlock();
@@ -369,7 +370,7 @@ function settings() {
     <button class="row" data-a="${pinData() ? 'pin-off' : 'pin'}"><span class="t"><b>PIN ao abrir</b><span>${pinData() ? 'Ativo. Toca para desativar' : 'Pede 4 números para entrar'}</span></span><span class="amt">${pinData() ? 'Ligado' : 'Desligado'}</span></button>
     <section><h2>Todos os meses</h2>${S.rec.map(r => `<div class="row"><span class="t"><b>${esc(r.n || r.c)}</b><span>Dia ${r.day} · ${sgn(r.k === 'in' ? r.a : -r.a)}</span></span><button class="lk" data-a="del" data-l="rec" data-id="${esc(r.id)}">Parar</button></div>`).join('') || '<p class="mute">Ativa «Repetir todos os meses» ao criar um movimento.</p>'}</section>
     <section><h2>Cópia de segurança</h2><p class="mute">Os dados estão só neste aparelho. Se apagares a app, perdes o que não tiveres exportado.</p>
-    <button class="btn" data-a="export">Exportar cópia</button><button class="btn alt" data-a="csv">Exportar movimentos para Excel (CSV)</button><button class="btn alt" data-a="import">Importar cópia</button><button class="btn bad" data-a="wipe">Apagar todos os dados</button></section>`);
+    <button class="btn" data-a="export">Exportar cópia</button><button class="btn alt" data-a="csv">Exportar movimentos para Excel (CSV)</button><button class="btn alt" data-a="import">Importar cópia</button><button class="btn bad" data-a="wipe">Apagar todos os dados</button></section><p class="mute" style="text-align:center">Versão ${VERSION}</p>`);
 }
 const confirmSheet = (t, m, b, a) => open(head(t) + `<p>${m}</p><button class="btn" data-a="${a}">${b}</button><button class="btn alt" data-a="close">Cancelar</button>`);
 async function give(name, text, type) {
@@ -538,5 +539,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) quot
 if (!DEMO) { quotes(); setInterval(() => { if (!document.hidden) quotes(); }, 60000); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && day !== today()) { day = lastDate = today(); month = day.slice(0, 7); recurring(); if (!sheet.open) draw(); } });
 const ro = new ResizeObserver(line); ro.observe(view);
-if (!DEMO && 'serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.storage?.persist?.().catch(() => {}); }
+if (!DEMO && 'serviceWorker' in navigator) { 
+  // Quando chega uma versão nova, recarrega logo (ou ao fechar a folha aberta, para não perder o que se está a escrever).
+  const sw = navigator.serviceWorker, had = !!sw.controller; let pending = false;
+  const reload = () => { if (sheet.open || mode) pending = true; else location.reload(); };
+  sw.addEventListener('controllerchange', () => { if (had) reload(); });
+  sheet.addEventListener('close', () => { if (pending) setTimeout(reload, 1500); });
+  sw.register('sw.js', {updateViaCache: 'none'}).then(g => document.addEventListener('visibilitychange', () => { if (!document.hidden) g.update().catch(() => {}); })).catch(() => {});
+  navigator.storage?.persist?.().catch(() => {}); }
 }
