@@ -1,0 +1,34 @@
+name: Cotações
+on:
+  schedule:
+    - cron: '7,37 7-16 * * 1-5' # horário da Xetra, em UTC, no verão e no inverno
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/cotacoes.mjs, .github/workflows/cotacoes.yml]
+permissions:
+  contents: write # publicar o ramo "cotacoes"
+  actions: write # manter a tarefa agendada ativa
+concurrency: cotacoes
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/cotacoes.mjs
+      - name: Publicar no ramo cotacoes
+        run: |
+          cd saida
+          git init -q -b cotacoes
+          git add cotacoes.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Cotações"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" cotacoes
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Evitar que o GitHub desative a tarefa ao fim de 60 dias
+        run: gh workflow enable cotacoes.yml
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
