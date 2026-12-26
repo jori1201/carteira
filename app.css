@@ -1,7 +1,7 @@
 @font-face{font-family:Gabarito;src:url(gabarito.woff2) format('woff2');font-weight:400 900;font-display:swap}
-:root{--blue:#1f3dff;--pink:#ffa3d7;--bg:#fff;--ink:#10132b;--mute:#5d617c;--soft:#f0f1fa;--line:#e2e4f2;--act:#1f3dff;--up:#08794a;--down:#c4213f;--tint:#ffe3f3;color-scheme:light}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d0f1f;--ink:#f3f4ff;--mute:#a4a8c6;--soft:#1b1e36;--line:#2b2f4d;--act:#93a3ff;--up:#4fd69a;--down:#ff8a9c;--tint:#43233a;color-scheme:dark}}
-:root[data-theme=dark]{--bg:#0d0f1f;--ink:#f3f4ff;--mute:#a4a8c6;--soft:#1b1e36;--line:#2b2f4d;--act:#93a3ff;--up:#4fd69a;--down:#ff8a9c;--tint:#43233a;color-scheme:dark}
+:root{--blue:#1f3dff;--pink:#ffa3d7;--bg:#fff;--ink:#10132b;--mute:#5d617c;--soft:#f0f1fa;--line:#e2e4f2;--act:#1f3dff;--up:#08794a;--down:#c4213f;--tint:#ffe3f3;--late:#ffe5e8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d0f1f;--ink:#f3f4ff;--mute:#a4a8c6;--soft:#1b1e36;--line:#2b2f4d;--act:#93a3ff;--up:#4fd69a;--down:#ff8a9c;--tint:#43233a;--late:#42202b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0d0f1f;--ink:#f3f4ff;--mute:#a4a8c6;--soft:#1b1e36;--line:#2b2f4d;--act:#93a3ff;--up:#4fd69a;--down:#ff8a9c;--tint:#43233a;--late:#42202b;color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html{height:100%;-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:17px/1.4 Gabarito,-apple-system,system-ui,sans-serif;overflow-x:clip}
@@ -99,3 +99,10 @@ dialog form,.pad{padding:16px 20px calc(20px + env(safe-area-inset-bottom))}
 #toast[hidden]{display:none}#toast button{color:var(--bg);text-decoration:underline;font-weight:700;min-height:44px;padding:0 10px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 @media(max-width:360px){nav{padding-inline:2px}nav button{font-size:12px}nav .add{width:54px;height:54px}}
+/* contas a pagar */
+.due{display:flex;align-items:center;gap:6px;padding:2px 12px 2px 6px;border-radius:18px;background:var(--soft);margin-top:8px}
+.due .tick{width:48px;height:48px;display:grid;place-items:center;flex:none}
+.due .tick span{width:30px;height:30px;border-radius:50%;border:2.5px solid var(--mute);display:grid;place-items:center;color:transparent}
+.due .tick svg{width:18px;height:18px;stroke-width:3.2}
+.due.late{background:var(--late)}.due.late .t span,.mute.down{color:var(--down);font-weight:600}.due.late .tick span{border-color:var(--down)}
+.due.paid{background:none}.due.paid .tick span{background:var(--blue);border-color:var(--blue);color:#fff}.due.paid .t b,.due.paid .amt{color:var(--mute)}

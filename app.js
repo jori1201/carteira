@@ -4,7 +4,7 @@
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
-const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
+const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const p2 = n => String(n).padStart(2, '0');
@@ -37,10 +37,11 @@ const P = {
   bolt: 'M13 2L5 14h6l-1 8 8-12h-6z', heart: 'M12 20S4 15 4 9a4 4 0 0 1 8-1.5A4 4 0 0 1 20 9c0 6-8 11-8 11z', fun: 'M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4zM14 7v10',
   bag: 'M5 8h14l1 13H4zM8 8a4 4 0 0 1 8 0', card: 'M3 6h18v12H3zM3 10h18M7 15h3', tag: 'M3 12V4h8l10 10-8 7zM7.5 8h.01', work: 'M3 8h18v12H3zM8 8V4h8v4M3 13h18', gift: 'M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7S7 7 8 4s4 3 4 3 3-6 4-3-4 3-4 3', back: 'M4 9h11a5 5 0 0 1 0 10h-4M8 5L4 9l4 4'
 };
+P.check = 'M5 12.5l4.5 4.5L19 7.5'; P.book = 'M12 6c-2-2-5-2-9-2v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2zM12 6v14';
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || P.tag}"/></svg>`;
-const OUT = [['Supermercado', 'cart'], ['Restaurantes', 'food'], ['Transportes', 'bus'], ['Casa', 'home'], ['Contas', 'bolt'], ['Saúde', 'heart'], ['Lazer', 'fun'], ['Compras', 'bag'], ['Subscrições', 'card'], ['Outros', 'tag']];
+const OUT = [['Supermercado', 'cart'], ['Restaurantes', 'food'], ['Transportes', 'bus'], ['Casa', 'home'], ['Contas', 'bolt'], ['Educação', 'book'], ['Saúde', 'heart'], ['Lazer', 'fun'], ['Compras', 'bag'], ['Subscrições', 'card'], ['Outros', 'tag']];
 const IN = [['Salário', 'work'], ['Extra', 'plus'], ['Prenda', 'gift'], ['Reembolso', 'back'], ['Outras entradas', 'tag']];
-const cats = k => k === 'in' ? IN : [...OUT, ...S.cats.map(c => [c, 'tag'])];
+const cats = k => k === 'in' ? IN : [...OUT, ...S.cats.filter(c => !OUT.some(o => o[0] === c)).map(c => [c, 'tag'])];
 const icon = t => (cats(t.k).find(c => c[0] === t.c) || [0, 'tag'])[1];
 
 let S = blank(), tab = 'home', month = today().slice(0, 7), q = '', kind = 'all', lastDate = today();
@@ -64,7 +65,8 @@ function check(o) {
   const id = r => ({id: /^\w+$/.test(r.id) ? r.id : uid(), u: ok(r.u) ? r.u : 0});
   n.open = ok(o.open) ? Math.round(o.open) : 0; n.demo = !!o.demo;
   n.cats = arr(o.cats).map(String);
-  n.tx = arr(o.tx).filter(t => D.test(t.d) && ok(t.a)).map(t => ({...id(t), k: t.k === 'in' ? 'in' : 'out', a: Math.round(t.a), c: String(t.c), d: t.d, n: String(t.n ?? '')}));
+  n.tx = arr(o.tx).filter(t => D.test(t.d) && ok(t.a)).map(t => ({...id(t), k: t.k === 'in' ? 'in' : 'out', a: Math.round(t.a), c: String(t.c), d: t.d, n: String(t.n ?? ''), ...(t.b && {b: String(t.b), m: String(t.m)})}));
+  n.bills = arr(o.bills).filter(b => ok(b.a) && b.day >= 1 && b.day <= 31 && /^\d{4}-\d\d$/.test(b.from)).map(b => ({...id(b), n: String(b.n), a: Math.round(b.a), c: String(b.c), day: Math.round(b.day), from: b.from, to: /^\d{4}-\d\d$/.test(b.to) ? b.to : ''}));
   n.rec = arr(o.rec).filter(r => ok(r.a) && ok(r.day) && /^\d{4}-\d\d$/.test(r.next)).map(r => ({...id(r), k: r.k === 'in' ? 'in' : 'out', a: Math.round(r.a), c: String(r.c), n: String(r.n ?? ''), day: r.day, next: r.next}));
   n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name)}));
   n.ops = arr(o.ops).filter(x => D.test(x.d) && ok(x.q) && ok(x.p)).map(x => ({...id(x), h: String(x.h), k: x.k === 's' ? 's' : 'b', d: x.d, q: x.q, p: x.p, cash: !!x.cash}));
@@ -110,6 +112,26 @@ function stats(h) {
 }
 const total = () => S.hold.map(h => stats(h.id)).reduce((a, s) => { for (const k in a) a[k] += s[k]; return a; }, {val: 0, net: 0, bought: 0, gain: 0, month: 0});
 
+// Contas a pagar: uma linha por mês. Está paga quando existe um movimento com b (conta) e m (mês).
+function dues() {
+  const t = today(), ym = t.slice(0, 7), soon = new Date(); soon.setDate(soon.getDate() + 7);
+  const out = [];
+  for (const b of S.bills) for (let m = b.from, i = 0; m <= addM(ym, 1) && (!b.to || m <= b.to) && i < 240; m = addM(m, 1), i++) {
+    const d = m + '-' + p2(Math.min(b.day, lastDay(m))), tx = S.tx.find(x => x.b === b.id && x.m === m);
+    if (m === ym || (m < ym && !tx) || (m > ym && (tx || d <= iso(soon)))) out.push({b, m, d, tx, late: !tx && d < t});
+  }
+  return out.sort((x, y) => !!x.tx - !!y.tx || x.d.localeCompare(y.d));
+}
+const dShort = d => dt(d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'});
+function billsBox() {
+  const l = dues(), late = l.filter(x => x.late).length, left = sum(l.filter(x => !x.tx), x => x.b.a);
+  const when = x => { const n = Math.round((dt(x.d) - dt(today())) / 864e5); return x.tx ? 'Pago a ' + dShort(x.tx.d) : x.late ? 'Em atraso desde ' + dShort(x.d) : n === 0 ? 'Pagar até hoje' : n === 1 ? 'Pagar até amanhã' : n <= 7 ? `Faltam ${n} dias` : 'Pagar até ' + dShort(x.d); };
+  return `<section><div class="hd"><h2>Contas a pagar</h2><button class="lk" data-a="bill">Adicionar</button></div>
+    ${l.length ? `<p class="mute ${late ? 'down' : ''}">${left ? `${late ? (late === 1 ? '1 em atraso. ' : late + ' em atraso. ') : ''}Falta pagar ${eur(left)}` : 'Está tudo pago.'}</p>` + l.map(x => `<div class="due ${x.tx ? 'paid' : x.late ? 'late' : ''}"><button class="tick" data-a="pay" data-id="${esc(x.b.id)}" data-m="${x.m}" aria-pressed="${!!x.tx}" aria-label="${esc(x.b.n)}: marcar como ${x.tx ? 'não pago' : 'pago'}"><span>${ic('check')}</span></button><button class="row" data-a="bill" data-id="${esc(x.b.id)}"><span class="t"><b>${esc(x.b.n)}</b><span>${when(x)}</span></span><span class="amt">${eur(x.tx ? x.tx.a : x.b.a)}</span></button></div>`).join('')
+    : `<p class="mute">${S.bills.length ? 'Nada para pagar por agora.' : 'Junta contas como propinas ou renda e marca-as quando as pagares.'}</p>`}
+    ${S.bills.filter(b => !l.some(x => x.b === b)).map(b => `<button class="row" data-a="bill" data-id="${esc(b.id)}"><span class="t"><b>${esc(b.n)}</b><span>${b.from > today().slice(0, 7) ? 'Começa em ' + mName(b.from) : 'Terminou em ' + mName(b.to)}</span></span><span class="amt">${eur(b.a)}</span></button>`).join('')}</section>`;
+}
+
 /* ---------- ecrãs ---------- */
 const bigEur = (c, cl = '') => { const s = eur(c), i = s.lastIndexOf(','); return `<p class="big ${cl}">${s.slice(0, i)}<small>${s.slice(i)}</small></p>`; };
 const top = title => `<div class="bar"><h1>${title}</h1><button class="ic" data-a="settings" aria-label="Definições">${ic('gear')}</button></div>`;
@@ -128,10 +150,10 @@ const V = {
       <p class="sub">${inv ? `Com investimentos: ${eur(cash + inv)}` : 'O dinheiro que tens agora'}</p>
       <div class="months" role="group" aria-label="Entradas e saídas por mês">${d.map(([m, i, o]) => `<button data-a="month" data-m="${m}" aria-pressed="${m === month}" aria-label="${mName(m)}: entrou ${eur(i)}, saiu ${eur(o)}"><span class="b"><i style="height:${i / max * 100}%"></i><i style="height:${o / max * 100}%"></i></span>${mName(m, {month: 'short'})}</button>`).join('')}</div>
       <div class="io"><div><span>Entrou</span><b>${eur(mSum(month, 'in'))}</b></div><div><span>Saiu</span><b>${eur(mSum(month, 'out'))}</b></div></div></div></header>${demoBar()}
-      <div class="wrap">${S.tx.length ? `<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
+      <div class="wrap">${S.tx.length || S.bills.length ? billsBox() : ''}${S.tx.length ? `<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
       ${cs.length ? cs.map(([c, a]) => `<button class="cat" data-a="cat" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(a)}</span></p><div class="track"><i style="width:${a / top1 * 100}%"></i></div></button>`).join('') : '<p class="mute">Sem despesas neste mês.</p>'}</section>
       <section><div class="hd"><h2>Últimos movimentos</h2><button class="lk" data-a="tab" data-t="list">Ver todos</button></div>${rec.map(t => txRow(t, t.c + ' · ' + dt(t.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'}))).join('')}</section>`
-      : `<div class="empty"><h2>Vamos começar</h2><p>Indica quanto dinheiro tens hoje e depois regista cada despesa ou entrada no botão +.</p><button class="btn" data-a="open">Definir saldo inicial</button><button class="btn alt" data-a="demo">Ver com dados de exemplo</button></div>`}</div>`;
+      : `<div class="empty"><h2>Vamos começar</h2><p>Indica quanto dinheiro tens hoje e depois regista cada despesa ou entrada no botão +.</p><button class="btn" data-a="open">Definir saldo inicial</button><button class="btn alt" data-a="bill">Adicionar conta a pagar</button><button class="btn alt" data-a="demo">Ver com dados de exemplo</button></div>`}</div>`;
   },
   list() {
     return `<header class="hero"><div class="wrap">${top('Movimentos')}${mnav()}</div></header>${demoBar()}<div class="wrap"><div class="tools">
@@ -199,7 +221,7 @@ function txSheet(t) {
     f => {
       const a = Math.round(num(f.a, true) * 100);
       need(a > 0, 'Escreve um valor, por exemplo 12,50.'); need(f.c, 'Escolhe uma categoria.'); need(f.d, 'Escolhe a data.');
-      const r = {id: t?.id || uid(), k: f.k, a, c: f.c, d: f.d, n: f.n.trim()};
+      const r = {id: t?.id || uid(), k: f.k, a, c: f.c, d: f.d, n: f.n.trim(), ...(t?.b && f.k === 'out' && {b: t.b, m: t.m})};
       put('tx', r); if (!t) lastDate = f.d;
       if (f.r) put('rec', {id: uid(), k: r.k, a, c: r.c, n: r.n, day: Number(f.d.slice(8)), next: addM(f.d.slice(0, 7), 1)});
       month = f.d.slice(0, 7); return t ? 'Movimento atualizado.' : 'Movimento guardado.';
@@ -271,6 +293,25 @@ const A = {
       put('prices', {id: old?.id || uid(), h: h.id, d: t, p: v}); return 'Preço atualizado.';
     });
   },
+  bill(d) {
+    const b = S.bills.find(x => x.id === d.id), ym = today().slice(0, 7), from = b?.from || ym;
+    const ms = [...new Set([from, ym, addM(ym, 1)])].sort();
+    open(head(b ? 'Editar conta' : 'Nova conta a pagar') + moneyIn(b ? inp(b.a) : '', 'Valor mensal em euros') + field('Nome', 'n', b?.n, 'type="text" placeholder="Ex.: Propinas"') +
+      `<div class="two">${field('Pagar até ao dia', 'day', b?.day || '', 'inputmode="numeric" placeholder="1 a 31"')}<label class="f"><span>Primeiro mês</span><select id="f-from" name="from">${ms.map(m => `<option value="${m}" ${m === from ? 'selected' : ''}>${mName(m)}</option>`).join('')}</select></label></div>` +
+      field('Último mês (opcional)', 'to', b?.to, 'type="month"') + `<p class="mute" style="margin:14px 0 6px">Categoria</p><div class="chips" role="radiogroup" aria-label="Categoria">${chips('out', b?.c || 'Educação')}</div>`,
+      f => {
+        const a = Math.round(num(f.a, true) * 100), day = Number(f.day);
+        need(a > 0, 'Escreve o valor, por exemplo 190.'); need(f.n.trim(), 'Escreve o nome da conta.'); need(Number.isInteger(day) && day >= 1 && day <= 31, 'Escreve um dia de 1 a 31.');
+        need(!f.to || /^\d{4}-\d\d$/.test(f.to), 'O último mês tem de ter o formato 2027-06.'); need(!f.to || f.to >= f.from, 'O último mês não pode ser antes do primeiro.');
+        put('bills', {id: b?.id || uid(), n: f.n.trim(), a, c: f.c, day, from: f.from, to: f.to}); return b ? 'Conta atualizada.' : 'Conta guardada.';
+      });
+    if (b) extra(`<button type="button" class="btn bad" data-a="del" data-l="bills" data-id="${esc(b.id)}">Apagar conta</button>`);
+  },
+  pay(d) {
+    const b = S.bills.find(x => x.id === d.id), tx = S.tx.find(x => x.b === b.id && x.m === d.m);
+    if (tx) undoable('Voltou a ficar por pagar.', () => del('tx', tx.id));
+    else undoable('Pago. Despesa registada.', () => put('tx', {id: uid(), k: 'out', a: b.a, c: b.c, d: today(), n: b.n, b: b.id, m: d.m}));
+  },
   budget(d) {
     const c = d.c, free = cats('out').filter(x => !S.budgets[x[0]]);
     open(head(c ? esc(c) : 'Novo limite') + moneyIn(c ? inp(S.budgets[c]) : '', 'Limite mensal em euros') + (c ? '' : `<div class="chips" role="radiogroup" aria-label="Categoria">${free.map(([n, i]) => `<label><input type="radio" name="c" value="${esc(n)}"><span>${ic(i)}${esc(n)}</span></label>`).join('')}</div>`),
@@ -280,7 +321,7 @@ const A = {
   'del-budget'(d) { sheet.close(); undoable('Limite apagado.', () => { delete S.budgets[d.c]; }); },
   del(d) {
     if (d.l === 'ops') { const o = S.ops.find(x => x.id === d.id), rest = S.ops.filter(x => x.id !== d.id && x.h === o.h); if (rest.some(s => s.k === 's' && sum(rest.filter(x => x.d <= s.d), x => x.k === 's' ? -x.q : x.q) < -1e-6)) { const e = sheet.querySelector('.err'); e.textContent = 'Apaga primeiro a venda que usa estas unidades.'; e.hidden = false; return; } }
-    sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.'}[d.l], () => del(d.l, d.id));
+    sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.', bills: 'Conta apagada. Os pagamentos já feitos mantêm-se.'}[d.l], () => del(d.l, d.id));
   },
   'del-hold'(d) { sheet.close(); undoable('Ativo apagado.', () => { for (const l of ['ops', 'prices']) S[l].filter(o => o.h === d.id).forEach(o => del(l, o.id)); del('hold', d.id); }); },
   open() { open(head('Saldo inicial') + `<p class="mute">Quanto dinheiro tinhas antes do primeiro registo na app.</p>` + moneyIn(S.open ? inp(S.open) : '', 'Saldo inicial em euros'), f => { const a = num(f.a, true); need(a >= 0, 'Escreve o saldo, por exemplo 850,00.'); S.open = Math.round(a * 100); return 'Saldo guardado.'; }); },
@@ -325,6 +366,7 @@ function sample() {
     if (m + '-05' <= now) s.ops.push({id: uid(), u: u++, h: 'sp500', k: 'b', d: m + '-05', q: 200 / p, p, cash: true});
   });
   s.prices.push({id: uid(), u: u++, h: 'sp500', d: now, p: 105.6});
+  s.bills.push({id: 'propinas', u: 1, n: 'Propinas', a: 19000, c: 'Educação', day: 8, from: ym, to: ''});
   s.budgets = {Supermercado: 15000, Restaurantes: 4000, Lazer: 5000, Compras: 6000};
   return s;
 }

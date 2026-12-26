@@ -1,5 +1,5 @@
 // Mudar a versão sempre que algum ficheiro da app mudar.
-const V = 'carteira-1';
+const V = 'carteira-2';
 const FILES = ['./', 'app.css', 'app.js', 'gabarito.woff2', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'})))).then(() => self.skipWaiting())));
