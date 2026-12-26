@@ -2,7 +2,7 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
-const VERSION = 9; // igual ao número em sw.js
+const VERSION = 10; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
@@ -39,7 +39,7 @@ const P = {
   bolt: 'M13 2L5 14h6l-1 8 8-12h-6z', heart: 'M12 20S4 15 4 9a4 4 0 0 1 8-1.5A4 4 0 0 1 20 9c0 6-8 11-8 11z', fun: 'M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4zM14 7v10',
   bag: 'M5 8h14l1 13H4zM8 8a4 4 0 0 1 8 0', card: 'M3 6h18v12H3zM3 10h18M7 15h3', tag: 'M3 12V4h8l10 10-8 7zM7.5 8h.01', work: 'M3 8h18v12H3zM8 8V4h8v4M3 13h18', gift: 'M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7S7 7 8 4s4 3 4 3 3-6 4-3-4 3-4 3', back: 'M4 9h11a5 5 0 0 1 0 10h-4M8 5L4 9l4 4'
 };
-P.check = 'M5 12.5l4.5 4.5L19 7.5'; P.book = 'M12 6c-2-2-5-2-9-2v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2zM12 6v14';
+P.trash = 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6'; P.check = 'M5 12.5l4.5 4.5L19 7.5'; P.book = 'M12 6c-2-2-5-2-9-2v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2zM12 6v14';
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || P.tag}"/></svg>`;
 const OUT = [['Supermercado', 'cart'], ['Restaurantes', 'food'], ['Transportes', 'bus'], ['Casa', 'home'], ['Contas', 'bolt'], ['Educação', 'book'], ['Saúde', 'heart'], ['Lazer', 'fun'], ['Compras', 'bag'], ['Subscrições', 'card'], ['Outros', 'tag']];
 const IN = [['Salário', 'work'], ['Extra', 'plus'], ['Prenda', 'gift'], ['Reembolso', 'back'], ['Outras entradas', 'tag']];
@@ -170,7 +170,7 @@ function billsBox() {
   const l = dues(), late = l.filter(x => x.late).length, left = sum(l.filter(x => !x.tx), x => x.b.a);
   const when = x => { const n = Math.round((dt(x.d) - dt(today())) / 864e5); return x.tx ? 'Pago a ' + dShort(x.tx.d) : x.late ? 'Em atraso desde ' + dShort(x.d) : n === 0 ? 'Pagar até hoje' : n === 1 ? 'Pagar até amanhã' : n <= 7 ? `Faltam ${n} dias` : 'Pagar até ' + dShort(x.d); };
   return `<section><div class="hd"><h2>Contas a pagar</h2><button class="lk" data-a="bill">Adicionar</button></div>
-    ${l.length ? `<p class="mute ${late ? 'down' : ''}">${left ? `${late ? (late === 1 ? '1 em atraso. ' : late + ' em atraso. ') : ''}Falta pagar ${eur(left)}` : 'Está tudo pago.'}</p>` + l.map(x => `<div class="due ${x.tx ? 'paid' : x.late ? 'late' : ''}"><button class="tick" data-a="pay" data-id="${esc(x.b.id)}" data-m="${x.m}" aria-pressed="${!!x.tx}" aria-label="${esc(x.b.n)}: marcar como ${x.tx ? 'não pago' : 'pago'}"><span>${ic('check')}</span></button><button class="row" data-a="bill" data-id="${esc(x.b.id)}"><span class="t"><b>${esc(x.b.n)}</b><span>${when(x)}</span></span><span class="amt">${eur(x.tx ? x.tx.a : x.b.a)}</span></button></div>`).join('')
+    ${l.length ? `<p class="mute ${late ? 'down' : ''}">${left ? `${late ? (late === 1 ? '1 em atraso. ' : late + ' em atraso. ') : ''}Falta pagar ${eur(left)}` : 'Está tudo pago.'}</p>` + l.map(x => swipe(`<div class="due ${x.tx ? 'paid' : x.late ? 'late' : ''}"><button class="tick" data-a="pay" data-id="${esc(x.b.id)}" data-m="${x.m}" aria-pressed="${!!x.tx}" aria-label="${esc(x.b.n)}: marcar como ${x.tx ? 'não pago' : 'pago'}"><span>${ic('check')}</span></button><button class="row" data-a="bill" data-id="${esc(x.b.id)}"><span class="t"><b>${esc(x.b.n)}</b><span>${when(x)}</span></span><span class="amt">${eur(x.tx ? x.tx.a : x.b.a)}</span></button></div>`, 'bills', x.b.id, x.b.n)).join('')
     : `<p class="mute">${S.bills.length ? 'Nada para pagar por agora.' : 'Junta contas como propinas ou renda e marca-as quando as pagares.'}</p>`}
     ${S.bills.filter(b => !l.some(x => x.b === b)).map(b => `<button class="row" data-a="bill" data-id="${esc(b.id)}"><span class="t"><b>${esc(b.n)}</b><span>${b.from > today().slice(0, 7) ? 'Começa em ' + mName(b.from) : 'Terminou em ' + mName(b.to)}</span></span><span class="amt">${eur(b.a)}</span></button>`).join('')}</section>`;
 }
@@ -198,7 +198,7 @@ function wealthPts() {
   return out;
 }
 const goalsBox = () => `<section><div class="hd"><h2>Objetivos</h2><button class="lk" data-a="goal">Adicionar</button></div><p class="mute">${S.goals.length ? 'O dinheiro reservado continua no teu saldo, tal como no banco.' : 'Reserva dinheiro para férias ou outra coisa. O saldo não muda: fica só marcado.'}</p>
-  ${S.goals.map(g => { const left = g.a - g.s, [y, m] = (g.by || '0-0').split('-').map(Number), [ty, tm] = today().split('-').map(Number), n = Math.max(1, (y - ty) * 12 + m - tm); return `<div class="hold"><button class="cat" data-a="goal" data-id="${esc(g.id)}"><p><span>${esc(g.n)}</span><span>${eur(g.s)} de ${eur(g.a)}</span></p><div class="track"><i style="width:${Math.min(100, g.s / g.a * 100)}%"></i></div><span class="mute">${left <= 0 ? 'Objetivo atingido!' : g.by ? `Faltam ${eur(left)}: ${eur(Math.ceil(left / n))} por mês até ${mName(g.by).toLowerCase()}` : `Faltam ${eur(left)}`}</span></button><div class="acts"><button data-a="save" data-id="${esc(g.id)}" data-w="1">Reservar</button><button data-a="save" data-id="${esc(g.id)}" data-w="-1">Libertar</button></div></div>`; }).join('')}</section>`;
+  ${S.goals.map(g => { const left = g.a - g.s, [y, m] = (g.by || '0-0').split('-').map(Number), [ty, tm] = today().split('-').map(Number), n = Math.max(1, (y - ty) * 12 + m - tm); return `<div class="hold">${swipe(`<button class="cat" data-a="goal" data-id="${esc(g.id)}"><p><span>${esc(g.n)}</span><span>${eur(g.s)} de ${eur(g.a)}</span></p><div class="track"><i style="width:${Math.min(100, g.s / g.a * 100)}%"></i></div><span class="mute">${left <= 0 ? 'Objetivo atingido!' : g.by ? `Faltam ${eur(left)}: ${eur(Math.ceil(left / n))} por mês até ${mName(g.by).toLowerCase()}` : `Faltam ${eur(left)}`}</span></button>`, 'goals', g.id, g.n)}<div class="acts"><button data-a="save" data-id="${esc(g.id)}" data-w="1">Reservar</button><button data-a="save" data-id="${esc(g.id)}" data-w="-1">Libertar</button></div></div>`; }).join('')}</section>`;
 // Capital inicial, reforço mensal e taxa anual efetiva, em euros.
 const future = (c, m, y, rate) => { if (!rate) return c + m * y * 12; const i = (1 + rate) ** (1 / 12) - 1, n = y * 12; return c * (1 + i) ** n + m * ((1 + i) ** n - 1) / i; };
 
@@ -206,7 +206,9 @@ const future = (c, m, y, rate) => { if (!rate) return c + m * y * 12; const i = 
 const bigEur = (c, cl = '') => { const s = eur(c), i = s.lastIndexOf(','); return `<p class="big ${cl}">${s.slice(0, i)}<small>${s.slice(i)}</small></p>`; };
 const top = title => `<div class="bar"><h1>${title}</h1><button class="ic" data-a="settings" aria-label="Definições">${ic('gear')}</button></div>`;
 const demoBar = () => S.demo ? `<div class="demo"><div class="wrap"><span>Dados de exemplo</span><button class="lk" data-a="clear-demo">Começar do zero</button></div></div>` : '';
-const txRow = (t, sub) => `<button class="row" data-a="tx" data-id="${esc(t.id)}"><span class="dot ${t.k}">${ic(icon(t))}</span><span class="t"><b>${esc(t.n || t.c)}</b><span>${esc(sub || t.c)}</span></span><span class="amt">${sgn(t.k === 'in' ? t.a : -t.a)}</span></button>`;
+// Linha que se arrasta para a esquerda e mostra o botão de apagar.
+const swipe = (row, l, id, name) => `<div class="sw">${row}<button class="rm" data-a="rm" data-l="${l}" data-id="${esc(id)}" aria-label="Apagar ${esc(name)}">${ic('trash')}</button></div>`;
+const txRow = (t, sub) => swipe(`<button class="row" data-a="tx" data-id="${esc(t.id)}"><span class="dot ${t.k}">${ic(icon(t))}</span><span class="t"><b>${esc(t.n || t.c)}</b><span>${esc(sub || t.c)}</span></span><span class="amt">${sgn(t.k === 'in' ? t.a : -t.a)}</span></button>`, 'tx', t.id, t.n || t.c);
 const sorted = a => [...a].sort((x, y) => y.d.localeCompare(x.d) || y.u - x.u);
 const mnav = () => `<div class="mnav"><button class="ic" data-a="m" data-n="-1" aria-label="Mês anterior">${ic('left')}</button><b>${mName(month)}</b><button class="ic" data-a="m" data-n="1" aria-label="Mês seguinte">${ic('right')}</button></div>`;
 
@@ -234,7 +236,7 @@ const V = {
   budget() {
     const cs = Object.fromEntries(byCat(month)), bs = Object.entries(S.budgets), lim = sum(bs, b => b[1]), used = sum(bs, b => cs[b[0]] || 0), left = lim - used;
     return `<header class="hero"><div class="wrap">${top('Planos')}${mnav()}${bs.length ? `${bigEur(Math.abs(left), 's')}<p class="sub">${left < 0 ? 'acima do limite' : 'ainda podes gastar'}, de ${eur(lim)}</p>` : ''}</div></header>${demoBar()}<div class="wrap">
-      ${bs.length ? `<section><h2>Limites do mês</h2>${bs.map(([c, l]) => { const u = cs[c] || 0, r = l - u; return `<button class="cat" data-a="budget" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(u)} de ${eur(l)}</span></p><div class="track ${r < 0 ? 'over' : ''}"><i style="width:${Math.min(100, u / l * 100)}%"></i></div><span class="mute ${r < 0 ? 'down' : ''}">${r < 0 ? 'Passaste ' + eur(-r) : 'Sobram ' + eur(r)}</span></button>`; }).join('')}</section><button class="btn alt" data-a="budget">Novo limite</button>`
+      ${bs.length ? `<section><h2>Limites do mês</h2>${bs.map(([c, l]) => { const u = cs[c] || 0, r = l - u; return swipe(`<button class="cat" data-a="budget" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(u)} de ${eur(l)}</span></p><div class="track ${r < 0 ? 'over' : ''}"><i style="width:${Math.min(100, u / l * 100)}%"></i></div><span class="mute ${r < 0 ? 'down' : ''}">${r < 0 ? 'Passaste ' + eur(-r) : 'Sobram ' + eur(r)}</span></button>`, 'budget', c, c); }).join('')}</section><button class="btn alt" data-a="budget">Novo limite</button>`
       : `<div class="empty"><h2>Define um limite</h2><p>Escolhe uma categoria e quanto queres gastar, no máximo, por mês.</p><button class="btn" data-a="budget">Criar limite</button></div>`}${goalsBox()}</div>`;
   },
   invest() {
@@ -242,7 +244,7 @@ const V = {
     return `<header class="hero"><div class="wrap">${top('Investimentos')}${bigEur(t.val)}<p class="sub">Investido: ${eur(t.net)}</p>
       ${S.ops.length ? `<div class="pair">${ses ? `<div><span>${ses.day === today() ? 'Ganho hoje' : 'Última sessão, ' + dShort(ses.day)}</span><b>${sgn(ses.g)}</b></div>` : ''}<div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
       ${S.ops.length ? `<section><div class="hd"><h2>Evolução</h2><span class="mute" id="tip" aria-live="polite"></span></div><div class="chart"><svg id="line" role="img" aria-label="Valor da carteira e dinheiro investido nos últimos 12 meses"></svg></div><div class="leg"><span>Valor</span><span>Investido</span></div></section>` : ''}
-      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${h.isin === CAF ? 'Com juros, já sem IRS' : h.isin === TOTAL ? (p ? 'Valor a ' + dShort(p.d) : '') : `${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}`}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="${h.isin === CAF ? 'caf' : 'price'}" data-id="${esc(h.id)}">${h.isin === CAF ? 'Ver juros' : h.isin === TOTAL ? 'Atualizar valor' : h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">${byTotal(h.id) ? 'Reforçar ou levantar' : 'Comprar ou vender'}</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
+      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold">${swipe(`<button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${h.isin === CAF ? 'Com juros, já sem IRS' : h.isin === TOTAL ? (p ? 'Valor a ' + dShort(p.d) : '') : `${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}`}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button>`, 'hold', h.id, h.name)}<div class="acts"><button data-a="${h.isin === CAF ? 'caf' : 'price'}" data-id="${esc(h.id)}">${h.isin === CAF ? 'Ver juros' : h.isin === TOTAL ? 'Atualizar valor' : h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">${byTotal(h.id) ? 'Reforçar ou levantar' : 'Comprar ou vender'}</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
       : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}<button class="btn alt" data-a="sim">Simular o futuro</button></section></div>`;
   }
 };
@@ -421,7 +423,7 @@ async function give(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const cell = s => '"' + String(s).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-let incoming = null, tt = 0, undo = null;
+let rmId = '', incoming = null, tt = 0, undo = null;
 function toast(m, b, fn) {
   const t = $('#toast'); clearTimeout(tt); undo = fn; t.textContent = m;
   if (b) { const x = document.createElement('button'); x.textContent = b; x.dataset.a = 'undo'; t.append(x); } else t.style.paddingRight = '18px';
@@ -513,6 +515,13 @@ const A = {
     if (d.l === 'ops') { const o = S.ops.find(x => x.id === d.id), rest = S.ops.filter(x => x.id !== d.id && x.h === o.h); if (overdrawn(isinOf(o.h), rest)) { const e = sheet.querySelector('.err'); e.textContent = 'Apaga primeiro a venda que usa estas unidades.'; e.hidden = false; return; } }
     sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.', goals: 'Objetivo apagado. O dinheiro ficou livre.', bills: 'Conta apagada. Os pagamentos já feitos mantêm-se.'}[d.l], () => del(d.l, d.id));
   },
+  rm(d) {
+    if (d.l === 'budget') return A['del-budget']({c: d.id});
+    if (d.l !== 'hold') return A.del(d);
+    const v = valueAt(d.id, today()), h = S.hold.find(x => x.id === d.id); if (v <= 0) return A['del-hold'](d);
+    rmId = d.id; confirmSheet(`Apagar ${esc(h.name)}?`, `Ainda vale ${eur(v)}. São apagadas também todas as operações deste ativo, como se nunca tivessem existido.`, 'Apagar ativo', 'rm-hold');
+  },
+  'rm-hold'() { A['del-hold']({id: rmId}); },
   'del-hold'(d) { sheet.close(); undoable('Ativo apagado.', () => { for (const l of ['ops', 'prices']) S[l].filter(o => o.h === d.id).forEach(o => del(l, o.id)); del('hold', d.id); }); },
   open() { open(head('Saldo inicial') + `<p class="mute">Quanto dinheiro tinhas antes do primeiro registo na app.</p>` + moneyIn(S.open ? inp(S.open) : '', 'Saldo inicial em euros'), f => { const a = num(f.a, true); need(a >= 0, 'Escreve o saldo, por exemplo 850,00.'); S.open = Math.round(a * 100); return 'Saldo guardado.'; }); },
   newcat() { open(head('Nova categoria') + field('Nome', 'n'), f => { const n = f.n.trim(); need(n, 'Escreve um nome.'); need(!cats('out').some(c => c[0].toLowerCase() === n.toLowerCase()), 'Essa categoria já existe.'); S.cats.push(n); return 'Categoria criada.'; }); },
