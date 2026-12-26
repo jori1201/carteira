@@ -2,10 +2,11 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
-const VERSION = 7; // igual ao número em sw.js
+const VERSION = 8; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
+const isNew = () => !S.open && !['tx', 'rec', 'bills', 'goals', 'hold', 'cats'].some(k => S[k].length) && !Object.keys(S.budgets).length;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const p2 = n => String(n).padStart(2, '0');
@@ -218,9 +219,9 @@ const V = {
       <p class="sub">${inv ? `Com investimentos: ${eur(cash + inv)}` : 'O dinheiro que tens agora'}</p>${reserved() ? `<p class="sub">${eur(reserved())} reservados, ${cash >= reserved() ? eur(cash - reserved()) + ' livres' : 'mais do que tens no saldo'}</p>` : ''}
       <div class="months" role="group" aria-label="Entradas e saídas por mês">${d.map(([m, i, o]) => `<button data-a="month" data-m="${m}" aria-pressed="${m === month}" aria-label="${mName(m)}: entrou ${eur(i)}, saiu ${eur(o)}"><span class="b"><i style="height:${i / max * 100}%"></i><i style="height:${o / max * 100}%"></i></span>${mName(m, {month: 'short'})}</button>`).join('')}</div>
       <div class="io"><div><span>Entrou</span><b>${eur(mSum(month, 'in'))}</b></div><div><span>Saiu</span><b>${eur(mSum(month, 'out'))}</b></div></div></div></header>${demoBar()}
-      <div class="wrap">${S.tx.length || S.bills.length ? billsBox() : ''}${S.tx.length ? `${recap()}<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
+      <div class="wrap">${isNew() ? '' : billsBox()}${!isNew() ? `${S.tx.length ? `${recap()}<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
       ${cs.length ? cs.map(([c, a]) => `<button class="cat" data-a="cat" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(a)}</span></p><div class="track"><i style="width:${a / top1 * 100}%"></i></div></button>`).join('') : '<p class="mute">Sem despesas neste mês.</p>'}</section>
-      <section><div class="hd"><h2>Últimos movimentos</h2><button class="lk" data-a="tab" data-t="list">Ver todos</button></div>${rec.map(t => txRow(t, t.c + ' · ' + dt(t.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'}))).join('')}</section>
+      <section><div class="hd"><h2>Últimos movimentos</h2><button class="lk" data-a="tab" data-t="list">Ver todos</button></div>${rec.map(t => txRow(t, t.c + ' · ' + dt(t.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'}))).join('')}</section>` : `<section><h2>Movimentos</h2><p class="mute">Ainda não registaste nenhum. O resumo do mês e os gráficos aparecem com o primeiro.</p><button class="btn" data-a="add">Registar movimento</button></section>`}
       <section><div class="hd"><h2>Património</h2><span class="mute" id="wtip" aria-live="polite"></span></div>${wealthPts().length > 1 ? `<div class="chart"><svg id="wealth" role="img" aria-label="Dinheiro e investimentos somados, nos últimos 12 meses"></svg></div><div class="leg"><span>Tudo somado</span><span>Só dinheiro</span></div>` : `<p class="mute">Tens ${eur(cash + inv)} entre dinheiro e investimentos. O gráfico aparece quando houver dois meses de registos.</p>`}</section>`
       : `<div class="empty"><h2>Vamos começar</h2><p>Indica quanto dinheiro tens hoje e depois regista cada despesa ou entrada no botão +.</p><button class="btn" data-a="open">Definir saldo inicial</button><button class="btn alt" data-a="bill">Adicionar conta a pagar</button><button class="btn alt" data-a="demo">Ver com dados de exemplo</button></div>`}</div>`;
   },
@@ -498,7 +499,7 @@ const A = {
   open() { open(head('Saldo inicial') + `<p class="mute">Quanto dinheiro tinhas antes do primeiro registo na app.</p>` + moneyIn(S.open ? inp(S.open) : '', 'Saldo inicial em euros'), f => { const a = num(f.a, true); need(a >= 0, 'Escreve o saldo, por exemplo 850,00.'); S.open = Math.round(a * 100); return 'Saldo guardado.'; }); },
   newcat() { open(head('Nova categoria') + field('Nome', 'n'), f => { const n = f.n.trim(); need(n, 'Escreve um nome.'); need(!cats('out').some(c => c[0].toLowerCase() === n.toLowerCase()), 'Essa categoria já existe.'); S.cats.push(n); return 'Categoria criada.'; }); },
   undo() { $('#toast').hidden = true; undo?.(); },
-  demo() { S = sample(); save(); draw(); }, 'clear-demo'() { undoable('Dados de exemplo removidos.', () => { S = blank(); }); },
+  demo() { if (isNew()) undoable('Dados de exemplo carregados.', () => { S = sample(); }); }, 'clear-demo'() { undoable('Dados de exemplo removidos.', () => { S = blank(); }); },
   wipe() { confirmSheet('Apagar tudo?', 'Todos os movimentos, orçamentos e investimentos deste aparelho são apagados. Exporta uma cópia antes, se os quiseres guardar.', 'Apagar tudo', 'wipe2'); },
   wipe2() { sheet.close(); broken = false; undoable('Dados apagados.', () => { S = blank(); }); },
   export() { give(`carteira-${today()}.json`, JSON.stringify(S), 'application/json'); },
