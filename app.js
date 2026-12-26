@@ -2,7 +2,7 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
-const VERSION = 6; // igual ao número em sw.js
+const VERSION = 7; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
@@ -49,7 +49,11 @@ const icon = t => (cats(t.k).find(c => c[0] === t.c) || [0, 'tag'])[1];
 const QURL = 'https://raw.githubusercontent.com/jori1201/carteira/cotacoes/cotacoes.json', QKEY = 'carteira-cotacoes';
 const AUTO = [['IE00BFMXXD54', 'Vanguard S&P 500 (VUAA)']];
 // Ativos sem unidades visíveis (Certificados de Aforro, depósitos): a pessoa escreve só o valor total.
-const TOTAL = 'VALOR', KINDS = [...AUTO, [TOTAL, 'Certificados de Aforro']], byTotal = id => S.hold.find(x => x.id === id)?.isin === TOTAL;
+const TOTAL = 'VALOR', CAF = 'AFORRO-F', KINDS = [...AUTO, [CAF, 'Certificados de Aforro, Série F'], [TOTAL, 'Certificados ou depósito']];
+const isinOf = id => S.hold.find(x => x.id === id)?.isin, byTotal = id => [TOTAL, CAF].includes(isinOf(id));
+// Série F: taxa base bruta por mês (IGCP). De 2023-06 a 2025-03 esteve sempre no máximo. Os meses novos chegam com as cotações.
+const FBASE = {'2025-04': 2.415, '2025-05': 2.216, '2025-06': 2.07, '2025-07': 2.011, '2025-08': 1.987, '2025-09': 2.028, '2025-10': 2.009, '2025-11': 2.044, '2025-12': 2.057, '2026-01': 2.046, '2026-02': 2.031, '2026-03': 2.012, '2026-04': 2.138, '2026-05': 2.195, '2026-06': 2.215, '2026-07': 2.356, '2026-08': 2.474, '2026-09': 2.5, '2026-10': 2.5, '2026-11': 2.5, '2026-12': 2.5};
+let FNEW = {};
 let Q = {}, qFail = false, qLast = 0, stale = false;
 
 let S = blank(), tab = 'home', month = today().slice(0, 7), q = '', kind = 'all', lastDate = today();
@@ -115,7 +119,25 @@ const priceAt = (h, d) => {
   return best;
 };
 const unitsAt = (h, d) => sum(S.ops.filter(o => o.h === h && o.d <= d), o => o.k === 's' ? -o.q : o.q);
-const valueAt = (h, d) => Math.round(unitsAt(h, d) * (priceAt(h, d)?.p || 0) * 100);
+// Juros trimestrais, a contar do dia da subscrição: (taxa base do mês em que o trimestre começa + prémio) / 4, menos 28% de IRS, somados ao capital.
+const fBase = ym => { if (ym < '2025-04') return 2.5; const t = {...FBASE, ...FNEW}; return t[ym] ?? t[Object.keys(t).filter(k => k < ym).sort().pop()]; };
+const fPrize = k => { const y = Math.floor(k / 4) + 1; return y < 2 ? 0 : y < 6 ? .25 : y < 10 ? .5 : y < 12 ? 1 : y < 14 ? 1.5 : 1.75; };
+const fDue = (d, k) => { const m = addM(d.slice(0, 7), 3 * k), day = Number(d.slice(8)); return day > lastDay(m) ? addM(m, 1) + '-01' : m + '-' + p2(day); };
+const fNet = (d, k) => (fBase(fDue(d, k).slice(0, 7)) + fPrize(k)) / 400 * .72;
+function fUnit(d, to) { let v = 1, k = 0; while (k < 60 && fDue(d, k + 1) <= to) v *= 1 + fNet(d, k++); return {v, k}; }
+// Subscrições ainda ativas numa data; os levantamentos saem primeiro das mais antigas.
+function lots(ops, to) {
+  const l = []; let short = false;
+  for (const o of ops.filter(o => o.d <= to).sort((a, b) => a.d.localeCompare(b.d) || (a.k === 's') - (b.k === 's'))) {
+    if (o.k === 'b') { l.push({d: o.d, un: cost(o)}); continue; }
+    let left = cost(o);
+    for (const x of l) { const v = fUnit(x.d, o.d).v, take = Math.min(x.un, left / v); x.un -= take; left -= take * v; }
+    if (left > .5) short = true;
+  }
+  return {l: l.filter(x => x.un > .5).map(x => ({...x, ...fUnit(x.d, to)})), short};
+}
+const overdrawn = (isin, ops) => isin === CAF ? lots(ops, '9999').short : ops.some(s => s.k === 's' && sum(ops.filter(x => x.d <= s.d), x => x.k === 's' ? -x.q : x.q) < -1e-6);
+const valueAt = (h, d) => isinOf(h) === CAF ? Math.round(sum(lots(S.ops.filter(o => o.h === h), d).l, x => x.un * x.v)) : Math.round(unitsAt(h, d) * (priceAt(h, d)?.p || 0) * 100);
 const netAt = (h, d) => sum(S.ops.filter(o => o.h === h && o.d <= d), o => o.k === 's' ? -cost(o) : cost(o));
 function stats(h) {
   const t = today(), prev = addM(t.slice(0, 7), -1), end = prev + '-' + p2(lastDay(prev));
@@ -218,12 +240,12 @@ const V = {
     return `<header class="hero"><div class="wrap">${top('Investimentos')}${bigEur(t.val)}<p class="sub">Investido: ${eur(t.net)}</p>
       ${S.ops.length ? `<div class="pair">${ses ? `<div><span>${ses.day === today() ? 'Ganho hoje' : 'Última sessão, ' + dShort(ses.day)}</span><b>${sgn(ses.g)}</b></div>` : ''}<div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
       ${S.ops.length ? `<section><div class="hd"><h2>Evolução</h2><span class="mute" id="tip" aria-live="polite"></span></div><div class="chart"><svg id="line" role="img" aria-label="Valor da carteira e dinheiro investido nos últimos 12 meses"></svg></div><div class="leg"><span>Valor</span><span>Investido</span></div></section>` : ''}
-      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${h.isin === TOTAL ? (p ? 'Valor a ' + dShort(p.d) : '') : `${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}`}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">${h.isin === TOTAL ? 'Atualizar valor' : h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">${h.isin === TOTAL ? 'Reforçar ou levantar' : 'Comprar ou vender'}</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
+      <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${h.isin === CAF ? 'Com juros, já sem IRS' : h.isin === TOTAL ? (p ? 'Valor a ' + dShort(p.d) : '') : `${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}`}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="${h.isin === CAF ? 'caf' : 'price'}" data-id="${esc(h.id)}">${h.isin === CAF ? 'Ver juros' : h.isin === TOTAL ? 'Atualizar valor' : h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">${byTotal(h.id) ? 'Reforçar ou levantar' : 'Comprar ou vender'}</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
       : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}<button class="btn alt" data-a="sim">Simular o futuro</button></section></div>`;
   }
 };
 function qNote() {
-  const l = S.hold.filter(h => h.isin && h.isin !== TOTAL); if (!l.length) return S.hold.some(h => !h.isin) && !S.demo ? '<p class="mute">Para o preço se atualizar sozinho, toca no ativo e escolhe a cotação automática, se existir.</p>' : '';
+  const l = S.hold.filter(h => AUTO.some(a => a[0] === h.isin)); if (!l.length) return S.hold.some(h => !h.isin) && !S.demo ? '<p class="mute">Para o preço se atualizar sozinho, toca no ativo e escolhe a cotação automática, se existir.</p>' : '';
   const old = l.some(h => !Q[h.isin] || (dt(today()) - dt(Q[h.isin].last)) / 864e5 > 5);
   return `<p class="mute">${qFail ? 'Sem ligação às cotações. A mostrar o último preço guardado.' : old ? 'A cotação automática está parada há alguns dias. Podes escrever o preço à mão.' : 'Cotação automática, com algum atraso.'}</p>`;
 }
@@ -264,7 +286,7 @@ let submit = null, locked = false;
 const head = t => `<div class="hd"><h2 id="sheet-title" tabindex="-1" autofocus>${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
 function open(html, fn) { submit = fn; sheet.innerHTML = fn ? `<form novalidate autocomplete="off">${html}<p class="err" role="alert" hidden></p><button class="btn">Guardar</button><div id="extra"></div></form>` : `<div class="pad">${html}</div>`; fit(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const extra = h => { $('#extra').innerHTML = h; };
-const autoSel = v => `<label class="f"><span>Tipo de investimento</span><select id="f-isin" name="isin">${[...AUTO.map(a => [a[0], a[1] + ', cotação automática']), [TOTAL, 'Certificados de Aforro ou depósito'], ['', 'Outro, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+const autoSel = v => `<label class="f"><span>Tipo de investimento</span><select id="f-isin" name="isin">${[...AUTO.map(a => [a[0], a[1] + ', cotação automática']), [CAF, 'Certificados de Aforro Série F, juros automáticos'], [TOTAL, 'Outros certificados ou depósito'], ['', 'Outro, escrevo o preço à mão']].map(([i, n]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
 const moneyIn = (v, l) => `<label class="money"><input id="a" name="a" inputmode="decimal" placeholder="0,00" aria-label="${l}" value="${v}">€</label>`;
 const field = (l, n, v = '', a = 'type="text"') => `<label class="f"><span>${l}</span><input id="f-${n}" name="${n}" value="${esc(v)}" ${a}></label>`;
 const segs = (n, o, v) => `<div class="seg">${o.map(([k, l]) => `<button type="button" data-a="seg" data-n="${n}" data-k="${k}" aria-pressed="${k === v}">${l}</button>`).join('')}</div><input type="hidden" name="${n}" value="${v}">`;
@@ -293,14 +315,15 @@ function opSheet(o, h) {
     `<div class="two" id="pd">${field('Preço por unidade (€)', 'p', o ? String(o.p).replace('.', ',') : lp ? String(lp.p).replace('.', ',') : '', 'inputmode="decimal" placeholder="0,00"')}${field('Data', 'd', o?.d || today(), 'type="date"')}</div><p class="mute" id="calc" style="margin-top:12px"></p>
     <label class="ck">Contar no saldo disponível<input type="checkbox" name="cash" ${!o || o.cash ? 'checked' : ''}></label>`,
     f => {
-      const a = num(f.a, true), tot = f.h ? byTotal(f.h) : f.isin === TOTAL, p = !tot ? num(f.p) : o && f.h === o.h && f.d === o.d ? o.p : (f.h && priceAt(f.h, f.d || today())?.p) || 1; let id = f.h;
+      const a = num(f.a, true), ki = f.h ? isinOf(f.h) : f.isin, p = ki === CAF ? 1 : ki !== TOTAL ? num(f.p) : o && f.h === o.h && f.d === o.d ? o.p : (f.h && priceAt(f.h, f.d || today())?.p) || 1; let id = f.h;
       need(a > 0, 'Escreve o valor total da operação.'); need(p > 0, 'Escreve o preço por unidade.'); need(f.d, 'Escolhe a data.'); need(f.d <= today(), 'A data não pode ser no futuro.');
       need(id || f.name.trim(), 'Escreve o nome do ativo.');
       const qn = o && p === o.p && Math.round(a * 100) === cost(o) ? o.q : a / p;
       const nid = id || uid(), r = {id: o?.id || uid(), h: nid, k: f.k, d: f.d, q: qn, p, cash: !!f.cash};
+      need(ki !== CAF || f.d >= '2023-06-05', 'A Série F só existe desde 5 de junho de 2023. Confirma a data ou escolhe outro tipo.');
       // Nenhuma data pode ficar com unidades negativas.
       const all = [...S.ops.filter(x => x.id !== r.id), r];
-      for (const hh of new Set([nid, o?.h])) for (const s of all.filter(x => x.h === hh && x.k === 's')) need(sum(all.filter(x => x.h === hh && x.d <= s.d), x => x.k === 's' ? -x.q : x.q) > -1e-6, 'Não tinhas unidades suficientes para essa venda.');
+      for (const hh of new Set([nid, o?.h])) need(!hh || !overdrawn(hh === nid ? ki : isinOf(hh), all.filter(x => x.h === hh)), ki === CAF ? 'Não tinhas esse valor nos certificados nessa data.' : 'Não tinhas unidades suficientes para essa venda.');
       if (!id) put('hold', {id: nid, name: f.name.trim(), isin: f.isin});
       put('ops', r); return o ? 'Operação atualizada.' : 'Operação guardada.';
     });
@@ -313,12 +336,12 @@ function suggest() {
   const x = h.value ? priceAt(h.value, d) : quote($('#f-isin').value, d); p.value = x ? String(x.p).replace('.', ',') : '';
 }
 const fit = () => { const a = $('#a'); if (a) a.style.width = Math.max(4, a.value.length) * .56 + .25 + 'em'; };
-const isTotal = () => { const h = sheet.querySelector('[name=h]'); return h?.value ? byTotal(h.value) : $('#f-isin')?.value === TOTAL; };
-const calc = () => { fit(); const c = $('#calc'); if (!c) return; const T = isTotal(); $('#f-p').closest('label').hidden = T; $('#pd').classList.toggle('two', !T); if (T) { c.textContent = 'Escreve o dinheiro que lá puseste. Os juros entram depois, em «Atualizar valor».'; return; } const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades. Confirma o preço que pagaste na corretora.` : 'As unidades são calculadas a partir do valor e do preço.'; };
+const isTotal = () => { const h = sheet.querySelector('[name=h]'); return h?.value ? byTotal(h.value) : [TOTAL, CAF].includes($('#f-isin')?.value); };
+const calc = () => { fit(); const c = $('#calc'); if (!c) return; const T = isTotal(); $('#f-p').closest('label').hidden = T; $('#pd').classList.toggle('two', !T); if (T) { const h = sheet.querySelector('[name=h]').value; if ((h ? isinOf(h) : $('#f-isin').value) === CAF) { c.textContent = 'Regista cada subscrição em separado, com a data certa. Os juros são calculados a partir dela.'; return; } c.textContent = 'Escreve o dinheiro que lá puseste. Os juros entram depois, em «Atualizar valor».'; return; } const a = num($('#a').value, true), p = num($('#f-p').value); c.textContent = a > 0 && p > 0 ? `Equivale a ${dec(a / p)} unidades. Confirma o preço que pagaste na corretora.` : 'As unidades são calculadas a partir do valor e do preço.'; };
 function holdSheet(h) {
   const l = sorted(S.ops.filter(o => o.h === h.id));
-  open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
-  extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${h.isin === TOTAL ? (o.k === 's' ? 'Levantamento' : 'Reforço') : o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')}${h.isin === TOTAL ? '' : ` · ${dec(o.q)} un. a ${dec(o.p)} €`}</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
+  open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); need(f.isin !== CAF || S.ops.every(o => o.h !== h.id || o.d >= '2023-06-05'), 'Há operações anteriores a junho de 2023, por isso não pode ser Série F.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
+  extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${byTotal(h.id) ? (o.k === 's' ? 'Levantamento' : 'Reforço') : o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')}${byTotal(h.id) ? '' : ` · ${dec(o.q)} un. a ${dec(o.p)} €`}</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
 }
 function simulate() {
   const c = num($('#f-c0').value, true), m = num($('#f-pm').value, true), y = Number($('#f-y').value), o = $('#simout'); $('#yl').textContent = y === 1 ? '1 ano' : y + ' anos';
@@ -455,6 +478,11 @@ const A = {
     if (tx) undoable('Voltou a ficar por pagar.', () => del('tx', tx.id));
     else undoable('Pago. Despesa registada.', () => put('tx', {id: uid(), k: 'out', a: b.a, c: b.c, d: today(), n: b.n, b: b.id, m: d.m}));
   },
+  caf(d) {
+    const t = today(), l = lots(S.ops.filter(o => o.h === d.id), t).l, two = x => x.toFixed(3).replace('.', ',') + '%';
+    open(head('Juros da Série F') + (l.map(x => { const b = fBase(fDue(x.d, x.k).slice(0, 7)), pr = fPrize(x.k), v = x.un * x.v, end = x.k >= 60;
+      return `<section><h2>${dt(x.d).toLocaleDateString('pt-PT')}</h2><dl><div><dt>Vale agora</dt><dd>${eur(Math.round(v))}</dd></div><div><dt>Juros recebidos</dt><dd class="up">${sgn(Math.round(v - x.un))}</dd></div>${end ? '<div><dt>Prazo</dt><dd>Terminou, 15 anos</dd></div>' : `<div><dt>Taxa deste trimestre</dt><dd>${two(b + pr)} brutos<br>${two((b + pr) * .72)} limpos</dd></div><div><dt>Próximos juros</dt><dd>${sgn(Math.round(v * fNet(x.d, x.k)))}<br>a ${dt(fDue(x.d, x.k + 1)).toLocaleDateString('pt-PT')}</dd></div>`}</dl></section>`; }).join('') || '<p class="mute">Ainda não há subscrições.</p>') + '<p class="mute" style="margin-top:18px">Cálculo com as taxas do IGCP e 28% de IRS. Pode diferir uns cêntimos do AforroNet, que é o valor oficial.</p>');
+  },
   budget(d) {
     const c = d.c, free = cats('out').filter(x => !S.budgets[x[0]]);
     open(head(c ? esc(c) : 'Novo limite') + moneyIn(c ? inp(S.budgets[c]) : '', 'Limite mensal em euros') + (c ? '' : `<div class="chips" role="radiogroup" aria-label="Categoria">${free.map(([n, i]) => `<label><input type="radio" name="c" value="${esc(n)}"><span>${ic(i)}${esc(n)}</span></label>`).join('')}</div>`),
@@ -463,7 +491,7 @@ const A = {
   },
   'del-budget'(d) { sheet.close(); undoable('Limite apagado.', () => { delete S.budgets[d.c]; }); },
   del(d) {
-    if (d.l === 'ops') { const o = S.ops.find(x => x.id === d.id), rest = S.ops.filter(x => x.id !== d.id && x.h === o.h); if (rest.some(s => s.k === 's' && sum(rest.filter(x => x.d <= s.d), x => x.k === 's' ? -x.q : x.q) < -1e-6)) { const e = sheet.querySelector('.err'); e.textContent = 'Apaga primeiro a venda que usa estas unidades.'; e.hidden = false; return; } }
+    if (d.l === 'ops') { const o = S.ops.find(x => x.id === d.id), rest = S.ops.filter(x => x.id !== d.id && x.h === o.h); if (overdrawn(isinOf(o.h), rest)) { const e = sheet.querySelector('.err'); e.textContent = 'Apaga primeiro a venda que usa estas unidades.'; e.hidden = false; return; } }
     sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.', goals: 'Objetivo apagado. O dinheiro ficou livre.', bills: 'Conta apagada. Os pagamentos já feitos mantêm-se.'}[d.l], () => del(d.l, d.id));
   },
   'del-hold'(d) { sheet.close(); undoable('Ativo apagado.', () => { for (const l of ['ops', 'prices']) S[l].filter(o => o.h === d.id).forEach(o => del(l, o.id)); del('hold', d.id); }); },
@@ -528,15 +556,16 @@ function takeQ(o) {
     const last = Object.keys(h).sort().pop(); if (last) n[isin] = {t: q.t, h, last};
   }
   Q = n;
+  for (const [m, v] of Object.entries(o.f || {})) if (/^\d{4}-\d\d$/.test(m) && Number.isFinite(v) && v >= 0 && v <= 2.5) FNEW[m] = v;
 }
 async function quotes() {
   if (Date.now() - qLast < 240000 || !S.hold.some(h => h.isin) && Object.keys(Q).length && Date.now() - qLast < 3600000) return;
-  qLast = Date.now(); const was = JSON.stringify(Q) + qFail;
+  qLast = Date.now(); const was = JSON.stringify([Q, FNEW]) + qFail;
   try {
     const r = await fetch(QURL, {cache: 'no-cache', signal: AbortSignal.timeout?.(15000)}); if (!r.ok) throw Error(r.status);
-    takeQ(await r.json()); qFail = false; try { localStorage.setItem(QKEY, JSON.stringify({v: 1, q: Q})); } catch {}
+    takeQ(await r.json()); qFail = false; try { localStorage.setItem(QKEY, JSON.stringify({v: 1, q: Q, f: FNEW})); } catch {}
   } catch { qFail = true; qLast = Date.now() - 180000; }
-  if (JSON.stringify(Q) + qFail !== was) { if (sheet.open) stale = true; else if (tab === 'home' || tab === 'invest') draw(); }
+  if (JSON.stringify([Q, FNEW]) + qFail !== was) { if (sheet.open) stale = true; else if (tab === 'home' || tab === 'invest') draw(); }
 }
 sheet.addEventListener('close', () => { if (stale) { stale = false; draw(); } });
 
