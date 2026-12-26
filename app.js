@@ -2,7 +2,7 @@
 {
 /* ---------- dados ---------- */
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
-const VERSION = 8; // igual ao número em sw.js
+const VERSION = 9; // igual ao número em sw.js
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
 const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
@@ -85,6 +85,7 @@ function check(o) {
   n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name), isin: KINDS.some(a => a[0] === h.isin) ? h.isin : ''}));
   n.ops = arr(o.ops).filter(x => D.test(x.d) && ok(x.q) && ok(x.p)).map(x => ({...id(x), h: String(x.h), k: x.k === 's' ? 's' : 'b', d: x.d, q: x.q, p: x.p, cash: !!x.cash}));
   n.prices = arr(o.prices).filter(x => D.test(x.d) && ok(x.p)).map(x => ({...id(x), h: String(x.h), d: x.d, p: x.p}));
+  if (ok(o.sim?.y) && o.sim.y >= 1 && o.sim.y <= 40) { n.sim = {y: Math.round(o.sim.y), a: {}}; for (const [k, v] of Object.entries(o.sim.a || {})) if (ok(v?.m) && ok(v?.r)) n.sim.a[k] = {m: v.m, r: v.r}; }
   for (const [k, v] of Object.entries(o.budgets || {})) if (ok(v) && v > 0) n.budgets[k] = Math.round(v);
   for (const [k, v] of Object.entries(o.gone || {})) if (ok(v)) n.gone[k] = v;
   return n;
@@ -199,7 +200,7 @@ function wealthPts() {
 const goalsBox = () => `<section><div class="hd"><h2>Objetivos</h2><button class="lk" data-a="goal">Adicionar</button></div><p class="mute">${S.goals.length ? 'O dinheiro reservado continua no teu saldo, tal como no banco.' : 'Reserva dinheiro para férias ou outra coisa. O saldo não muda: fica só marcado.'}</p>
   ${S.goals.map(g => { const left = g.a - g.s, [y, m] = (g.by || '0-0').split('-').map(Number), [ty, tm] = today().split('-').map(Number), n = Math.max(1, (y - ty) * 12 + m - tm); return `<div class="hold"><button class="cat" data-a="goal" data-id="${esc(g.id)}"><p><span>${esc(g.n)}</span><span>${eur(g.s)} de ${eur(g.a)}</span></p><div class="track"><i style="width:${Math.min(100, g.s / g.a * 100)}%"></i></div><span class="mute">${left <= 0 ? 'Objetivo atingido!' : g.by ? `Faltam ${eur(left)}: ${eur(Math.ceil(left / n))} por mês até ${mName(g.by).toLowerCase()}` : `Faltam ${eur(left)}`}</span></button><div class="acts"><button data-a="save" data-id="${esc(g.id)}" data-w="1">Reservar</button><button data-a="save" data-id="${esc(g.id)}" data-w="-1">Libertar</button></div></div>`; }).join('')}</section>`;
 // Capital inicial, reforço mensal e taxa anual efetiva, em euros.
-const future = (c, m, y, rate) => { const i = (1 + rate) ** (1 / 12) - 1, n = y * 12; return c * (1 + i) ** n + m * ((1 + i) ** n - 1) / i; };
+const future = (c, m, y, rate) => { if (!rate) return c + m * y * 12; const i = (1 + rate) ** (1 / 12) - 1, n = y * 12; return c * (1 + i) ** n + m * ((1 + i) ** n - 1) / i; };
 
 /* ---------- ecrãs ---------- */
 const bigEur = (c, cl = '') => { const s = eur(c), i = s.lastIndexOf(','); return `<p class="big ${cl}">${s.slice(0, i)}<small>${s.slice(i)}</small></p>`; };
@@ -344,12 +345,25 @@ function holdSheet(h) {
   open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); need(f.isin !== CAF || S.ops.every(o => o.h !== h.id || o.d >= '2023-06-05'), 'Há operações anteriores a junho de 2023, por isso não pode ser Série F.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
   extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${byTotal(h.id) ? (o.k === 's' ? 'Levantamento' : 'Reforço') : o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')}${byTotal(h.id) ? '' : ` · ${dec(o.q)} un. a ${dec(o.p)} €`}</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
 }
+// Um bloco por ativo; sem nenhum ETF registado, junta um de exemplo a zero.
+function simList() {
+  const t = today(), l = S.hold.map(h => { const etf = AUTO.some(a => a[0] === h.isin), caf = h.isin === CAF; return {id: h.id, name: h.name, val: valueAt(h.id, t), etf: etf || !h.isin, caf, m: etf ? 200 : 0, r: caf ? Math.round((fBase(t.slice(0, 7)) + .25) * 7.2) / 10 : h.isin === TOTAL ? 2 : 7}; });
+  if (!l.some(x => x.etf)) l.unshift({id: 'etf', name: 'ETF S&P 500', val: 0, etf: true, m: 200, r: 7});
+  return l;
+}
 function simulate() {
-  const c = num($('#f-c0').value, true), m = num($('#f-pm').value, true), y = Number($('#f-y').value), o = $('#simout'); $('#yl').textContent = y === 1 ? '1 ano' : y + ' anos';
-  if (!(c >= 0 && m >= 0)) { o.innerHTML = '<p class="err">Escreve os dois valores, nem que seja 0.</p>'; return; }
-  const put = c + m * y * 12, L = [['O que tu investes', put], ['Cenário fraco, 3% por ano', future(c, m, y, .03)], ['Cenário médio, 6% por ano', future(c, m, y, .06)], ['Cenário bom, 9% por ano', future(c, m, y, .09)]], max = L[3][1] || 1;
+  const y = Number($('#f-y').value), L = simList(), mem = {}, T = {end: 0, put: 0}; let bad = false;
   const r0 = v => Math.round(v).toLocaleString('pt-PT', {useGrouping: 'always'}) + ' €';
-  o.innerHTML = L.map(([n, v]) => `<div class="cat"><p><span>${n}</span><span>${r0(v)}</span></p><div class="track"><i style="width:${v / max * 100}%"></i></div></div>`).join('');
+  $('#yl').textContent = y === 1 ? '1 ano' : y + ' anos';
+  L.forEach((x, i) => {
+    const c = num($('#f-c' + i).value, true), m = num($('#f-m' + i).value, true), r = num($('#f-r' + i).value), o = $('#so' + i);
+    sheet.querySelectorAll(`[data-a=rate][data-i="${i}"]`).forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.k) === r));
+    if (!(c >= 0 && m >= 0 && r >= 0 && r <= 30)) { bad = true; o.innerHTML = '<p class="err">Preenche os três valores, nem que seja com 0. A taxa vai até 30.</p>'; return; }
+    const end = Math.round(future(c, m, y, r / 100)), put = Math.round(c + m * y * 12); T.end += end; T.put += put; mem[x.id] = {m, r};
+    o.innerHTML = `<p><span>Daqui a ${y === 1 ? '1 ano' : y + ' anos'}</span><b>${r0(end)}</b></p><p class="mute"><span>${r0(put)} teus</span><span>${r0(end - put)} de ganhos</span></p>`;
+  });
+  $('#simout').innerHTML = bad ? '<p class="mute">O total aparece quando todos os valores estiverem preenchidos.</p>' : `<p class="big s">${r0(T.end)}</p><p>${r0(T.put)} teus e ${r0(T.end - T.put)} de ganhos</p>`;
+  if (!bad) { S.sim = {y, a: mem}; save(); }
 }
 /* ---------- PIN ---------- */
 // Bloqueia o ecrã; não cifra os dados. Fica só neste aparelho, fora das cópias.
@@ -452,9 +466,13 @@ const A = {
     });
   },
   sim() {
-    open(head('Simular o futuro') + `<div class="two">${field('Já investido (€)', 'c0', inp(total().val), 'inputmode="decimal"')}${field('Por mês (€)', 'pm', '200', 'inputmode="decimal"')}</div><label class="f"><span>Durante <b id="yl"></b></span><input id="f-y" type="range" min="1" max="40" value="20"></label><div id="simout" aria-live="polite"></div>
-      <p class="mute" style="margin-top:14px">São contas com uma subida igual todos os anos. Na realidade o valor sobe e desce, e podes perder dinheiro. Não inclui impostos, comissões nem inflação.</p>`); simulate();
+    const v = S.sim || {}, L = simList();
+    open(head('Simular o futuro') + `<label class="f"><span>Durante <b id="yl"></b></span><input id="f-y" type="range" min="1" max="40" value="${v.y || 20}"></label>` +
+      L.map((x, i) => { const o = v.a?.[x.id] || {}; return `<section class="simb"><h2>${esc(x.name)}</h2><div class="three">${field('Já tens (€)', 'c' + i, inp(x.val), 'inputmode="decimal"')}${field('Por mês (€)', 'm' + i, String(o.m ?? x.m).replace('.', ','), 'inputmode="decimal"')}${field('% ao ano', 'r' + i, String(o.r ?? x.r).replace('.', ','), 'inputmode="decimal"')}</div>
+        ${x.etf ? `<div class="seg">${[['4', 'Fraco 4%'], ['7', 'Médio 7%'], ['10', 'Bom 10%']].map(([k, l]) => `<button type="button" data-a="rate" data-i="${i}" data-k="${k}">${l}</button>`).join('')}</div>` : ''}<div id="so${i}" class="simr" aria-live="polite"></div></section>`; }).join('') +
+      `<section class="simt"><h2>Total</h2><div id="simout" aria-live="polite"></div></section><p class="mute" style="margin-top:14px">São estimativas com uma subida igual todos os anos. Na realidade o ETF sobe e desce, e podes perder dinheiro. Os 28% de imposto sobre o lucro do ETF, quando venderes, e a inflação não estão descontados. ${L.some(x => x.caf) ? 'Nos certificados, a taxa sugerida já é sem IRS. A Série F dura 15 anos: daí em diante, conta como se voltasses a aplicar à mesma taxa.' : ''}</p>`); simulate();
   },
+  rate(d) { $('#f-r' + d.i).value = d.k; simulate(); },
   pin() { sheet.close(); keypad('new'); },
   'pin-off'() { sheet.close(); keypad('off'); },
   key(d) { press(d.k); },

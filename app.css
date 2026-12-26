@@ -117,3 +117,7 @@ dl{margin:0}dl div{display:flex;justify-content:space-between;gap:16px;padding:1
 .keys button{height:72px;border-radius:24px;background:#ffffff24;font-size:28px;font-weight:600}.keys button:active{background:#ffffff4d}.keys .txt{background:none;font-size:16px}
 #sheet-title{outline:0}
 .f[hidden]{display:none}
+/* simulador */
+.three{display:grid;grid-template-columns:1.2fr 1fr .9fr;gap:8px;align-items:end}.simb .f{margin-top:4px}.simb .f input{padding:0 10px}.simb .seg{margin-top:10px}.simb .seg button{font-size:15px}
+.simr{margin-top:12px}.simr p{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.simr b{font-size:23px}
+.simt{background:var(--blue);color:#fff;border-radius:24px;padding:18px 20px}
