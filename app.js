@@ -4,7 +4,7 @@
 // Valores em cêntimos. Cada registo tem id e u (última alteração); os apagados ficam em gone: base para sincronizar mais tarde.
 const KEY = 'carteira-v1', DEMO = document.documentElement.hasAttribute('data-demo');
 const $ = s => document.querySelector(s), view = $('#view'), sheet = $('#sheet');
-const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
+const blank = () => ({v: 1, open: 0, tx: [], budgets: {}, cats: [], rec: [], bills: [], goals: [], hold: [], ops: [], prices: [], gone: {}, demo: false});
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const p2 = n => String(n).padStart(2, '0');
@@ -73,6 +73,7 @@ function check(o) {
   n.tx = arr(o.tx).filter(t => D.test(t.d) && ok(t.a)).map(t => ({...id(t), k: t.k === 'in' ? 'in' : 'out', a: Math.round(t.a), c: String(t.c), d: t.d, n: String(t.n ?? ''), ...(t.b && {b: String(t.b), m: String(t.m)})}));
   n.bills = arr(o.bills).filter(b => ok(b.a) && b.day >= 1 && b.day <= 31 && /^\d{4}-\d\d$/.test(b.from)).map(b => ({...id(b), n: String(b.n), a: Math.round(b.a), c: String(b.c), day: Math.round(b.day), from: b.from, to: /^\d{4}-\d\d$/.test(b.to) ? b.to : ''}));
   n.rec = arr(o.rec).filter(r => ok(r.a) && ok(r.day) && /^\d{4}-\d\d$/.test(r.next)).map(r => ({...id(r), k: r.k === 'in' ? 'in' : 'out', a: Math.round(r.a), c: String(r.c), n: String(r.n ?? ''), day: r.day, next: r.next}));
+  n.goals = arr(o.goals).filter(g => ok(g.a) && g.a > 0 && ok(g.s)).map(g => ({...id(g), n: String(g.n), a: Math.round(g.a), s: Math.max(0, Math.round(g.s)), by: /^\d{4}-\d\d$/.test(g.by) ? g.by : ''}));
   n.hold = arr(o.hold).map(h => ({...id(h), name: String(h.name), isin: AUTO.some(a => a[0] === h.isin) ? h.isin : ''}));
   n.ops = arr(o.ops).filter(x => D.test(x.d) && ok(x.q) && ok(x.p)).map(x => ({...id(x), h: String(x.h), k: x.k === 's' ? 's' : 'b', d: x.d, q: x.q, p: x.p, cash: !!x.cash}));
   n.prices = arr(o.prices).filter(x => D.test(x.d) && ok(x.p)).map(x => ({...id(x), h: String(x.h), d: x.d, p: x.p}));
@@ -97,7 +98,8 @@ function recurring() {
 /* ---------- contas ---------- */
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
 const cost = o => Math.round(o.q * o.p * 100);
-const cashNow = () => { const t = today(); return S.open + sum(S.tx.filter(x => x.d <= t), x => x.k === 'in' ? x.a : -x.a) + sum(S.ops.filter(o => o.cash && o.d <= t), o => o.k === 's' ? cost(o) : -cost(o)); };
+const cashAt = t => S.open + sum(S.tx.filter(x => x.d <= t), x => x.k === 'in' ? x.a : -x.a) + sum(S.ops.filter(o => o.cash && o.d <= t), o => o.k === 's' ? cost(o) : -cost(o));
+const cashNow = () => cashAt(today()), reserved = () => sum(S.goals, g => g.s);
 const mTx = (ym, k) => S.tx.filter(t => t.d.startsWith(ym) && (!k || t.k === k));
 const mSum = (ym, k) => sum(mTx(ym, k), t => t.a);
 const byCat = ym => { const m = {}; for (const t of mTx(ym, 'out')) m[t.c] = (m[t.c] || 0) + t.a; return Object.entries(m).sort((a, b) => b[1] - a[1]); };
@@ -146,6 +148,33 @@ function billsBox() {
     ${S.bills.filter(b => !l.some(x => x.b === b)).map(b => `<button class="row" data-a="bill" data-id="${esc(b.id)}"><span class="t"><b>${esc(b.n)}</b><span>${b.from > today().slice(0, 7) ? 'Começa em ' + mName(b.from) : 'Terminou em ' + mName(b.to)}</span></span><span class="amt">${eur(b.a)}</span></button>`).join('')}</section>`;
 }
 
+// Compara o mês com o anterior; no mês atual, só até ao mesmo dia, para a comparação ser justa.
+function recap() {
+  const now = today(), cur = month === now.slice(0, 7), pm = addM(month, -1), day = cur ? Number(now.slice(8)) : 31, upto = t => Number(t.d.slice(8)) <= day;
+  const a = mTx(month, 'out').filter(upto), b = mTx(pm, 'out').filter(upto), inn = sum(mTx(month, 'in').filter(upto), t => t.a), out = sum(a, t => t.a);
+  if (!a.length && !inn) return '';
+  const L = [[inn >= out ? 'Sobrou' : 'Gastaste a mais', eur(Math.abs(inn - out)), inn >= out ? '' : 'down']];
+  if (b.length) {
+    const df = out - sum(b, t => t.a), pn = mName(pm, {month: 'long'}).toLowerCase(), c = {};
+    L.push([`Despesas face a ${pn}${cur && day < lastDay(month) ? `, até dia ${day}` : ''}`, df ? eur(Math.abs(df)) + (df > 0 ? ' a mais' : ' a menos') : 'Iguais', '']);
+    for (const t of a) c[t.c] = (c[t.c] || 0) + t.a; for (const t of b) c[t.c] = (c[t.c] || 0) - t.a;
+    const e = Object.entries(c).sort((x, y) => y[1] - x[1]);
+    if (e[0]?.[1] > 0) L.push(['O que mais subiu', `${esc(e[0][0])}, ${sgn(e[0][1])}`, '']);
+    if (e.at(-1)?.[1] < 0) L.push(['O que mais desceu', `${esc(e.at(-1)[0])}, ${sgn(e.at(-1)[1])}`, '']);
+  }
+  const mx = [...a].sort((x, y) => y.a - x.a)[0]; if (mx) L.push(['Maior despesa', `${esc(mx.n || mx.c)}, ${eur(mx.a)}`, '']);
+  return `<section><div class="hd"><h2>Resumo do mês</h2><span class="mute">${mName(month)}</span></div><dl>${L.map(([k, v, c]) => `<div><dt>${k}</dt><dd class="${c}">${v}</dd></div>`).join('')}</dl></section>`;
+}
+function wealthPts() {
+  const now = today(), first = [...S.tx, ...S.ops.filter(o => o.cash)].reduce((m, x) => x.d < m ? x.d : m, now).slice(0, 7), out = [];
+  for (let m = addM(now.slice(0, 7), -11); m <= now.slice(0, 7); m = addM(m, 1)) if (m >= first) { const d = m === now.slice(0, 7) ? now : m + '-' + p2(lastDay(m)), c = cashAt(d); out.push([m, c + sum(S.hold, h => valueAt(h.id, d)), c]); }
+  return out;
+}
+const goalsBox = () => `<section><div class="hd"><h2>Objetivos</h2><button class="lk" data-a="goal">Adicionar</button></div><p class="mute">${S.goals.length ? 'O dinheiro reservado continua no teu saldo, tal como no banco.' : 'Reserva dinheiro para férias ou outra coisa. O saldo não muda: fica só marcado.'}</p>
+  ${S.goals.map(g => { const left = g.a - g.s, [y, m] = (g.by || '0-0').split('-').map(Number), [ty, tm] = today().split('-').map(Number), n = Math.max(1, (y - ty) * 12 + m - tm); return `<div class="hold"><button class="cat" data-a="goal" data-id="${esc(g.id)}"><p><span>${esc(g.n)}</span><span>${eur(g.s)} de ${eur(g.a)}</span></p><div class="track"><i style="width:${Math.min(100, g.s / g.a * 100)}%"></i></div><span class="mute">${left <= 0 ? 'Objetivo atingido!' : g.by ? `Faltam ${eur(left)}: ${eur(Math.ceil(left / n))} por mês até ${mName(g.by).toLowerCase()}` : `Faltam ${eur(left)}`}</span></button><div class="acts"><button data-a="save" data-id="${esc(g.id)}" data-w="1">Reservar</button><button data-a="save" data-id="${esc(g.id)}" data-w="-1">Libertar</button></div></div>`; }).join('')}</section>`;
+// Capital inicial, reforço mensal e taxa anual efetiva, em euros.
+const future = (c, m, y, rate) => { const i = (1 + rate) ** (1 / 12) - 1, n = y * 12; return c * (1 + i) ** n + m * ((1 + i) ** n - 1) / i; };
+
 /* ---------- ecrãs ---------- */
 const bigEur = (c, cl = '') => { const s = eur(c), i = s.lastIndexOf(','); return `<p class="big ${cl}">${s.slice(0, i)}<small>${s.slice(i)}</small></p>`; };
 const top = title => `<div class="bar"><h1>${title}</h1><button class="ic" data-a="settings" aria-label="Definições">${ic('gear')}</button></div>`;
@@ -161,12 +190,13 @@ const V = {
     const ms = [5, 4, 3, 2, 1, 0].map(n => addM(end, -n)), d = ms.map(m => [m, mSum(m, 'in'), mSum(m, 'out')]);
     const max = Math.max(1, ...d.flatMap(x => [x[1], x[2]])), cs = byCat(month), top1 = cs[0]?.[1] || 1, rec = sorted(S.tx.filter(t => t.d <= today())).slice(0, 5);
     return `<header class="hero"><div class="wrap">${top('Saldo disponível')}${bigEur(cash)}
-      <p class="sub">${inv ? `Com investimentos: ${eur(cash + inv)}` : 'O dinheiro que tens agora'}</p>
+      <p class="sub">${inv ? `Com investimentos: ${eur(cash + inv)}` : 'O dinheiro que tens agora'}</p>${reserved() ? `<p class="sub">${eur(reserved())} reservados, ${cash >= reserved() ? eur(cash - reserved()) + ' livres' : 'mais do que tens no saldo'}</p>` : ''}
       <div class="months" role="group" aria-label="Entradas e saídas por mês">${d.map(([m, i, o]) => `<button data-a="month" data-m="${m}" aria-pressed="${m === month}" aria-label="${mName(m)}: entrou ${eur(i)}, saiu ${eur(o)}"><span class="b"><i style="height:${i / max * 100}%"></i><i style="height:${o / max * 100}%"></i></span>${mName(m, {month: 'short'})}</button>`).join('')}</div>
       <div class="io"><div><span>Entrou</span><b>${eur(mSum(month, 'in'))}</b></div><div><span>Saiu</span><b>${eur(mSum(month, 'out'))}</b></div></div></div></header>${demoBar()}
-      <div class="wrap">${S.tx.length || S.bills.length ? billsBox() : ''}${S.tx.length ? `<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
+      <div class="wrap">${S.tx.length || S.bills.length ? billsBox() : ''}${S.tx.length ? `${recap()}<section><div class="hd"><h2>Para onde foi</h2><span class="mute">${mName(month)}</span></div>
       ${cs.length ? cs.map(([c, a]) => `<button class="cat" data-a="cat" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(a)}</span></p><div class="track"><i style="width:${a / top1 * 100}%"></i></div></button>`).join('') : '<p class="mute">Sem despesas neste mês.</p>'}</section>
-      <section><div class="hd"><h2>Últimos movimentos</h2><button class="lk" data-a="tab" data-t="list">Ver todos</button></div>${rec.map(t => txRow(t, t.c + ' · ' + dt(t.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'}))).join('')}</section>`
+      <section><div class="hd"><h2>Últimos movimentos</h2><button class="lk" data-a="tab" data-t="list">Ver todos</button></div>${rec.map(t => txRow(t, t.c + ' · ' + dt(t.d).toLocaleDateString('pt-PT', {day: 'numeric', month: 'short'}))).join('')}</section>
+      <section><div class="hd"><h2>Património</h2><span class="mute" id="wtip" aria-live="polite"></span></div>${wealthPts().length > 1 ? `<div class="chart"><svg id="wealth" role="img" aria-label="Dinheiro e investimentos somados, nos últimos 12 meses"></svg></div><div class="leg"><span>Tudo somado</span><span>Só dinheiro</span></div>` : `<p class="mute">Tens ${eur(cash + inv)} entre dinheiro e investimentos. O gráfico aparece quando houver dois meses de registos.</p>`}</section>`
       : `<div class="empty"><h2>Vamos começar</h2><p>Indica quanto dinheiro tens hoje e depois regista cada despesa ou entrada no botão +.</p><button class="btn" data-a="open">Definir saldo inicial</button><button class="btn alt" data-a="bill">Adicionar conta a pagar</button><button class="btn alt" data-a="demo">Ver com dados de exemplo</button></div>`}</div>`;
   },
   list() {
@@ -176,9 +206,9 @@ const V = {
   },
   budget() {
     const cs = Object.fromEntries(byCat(month)), bs = Object.entries(S.budgets), lim = sum(bs, b => b[1]), used = sum(bs, b => cs[b[0]] || 0), left = lim - used;
-    return `<header class="hero"><div class="wrap">${top('Orçamentos')}${mnav()}${bs.length ? `${bigEur(Math.abs(left), 's')}<p class="sub">${left < 0 ? 'acima do limite' : 'ainda podes gastar'}, de ${eur(lim)}</p>` : ''}</div></header>${demoBar()}<div class="wrap">
-      ${bs.length ? `<section>${bs.map(([c, l]) => { const u = cs[c] || 0, r = l - u; return `<button class="cat" data-a="budget" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(u)} de ${eur(l)}</span></p><div class="track ${r < 0 ? 'over' : ''}"><i style="width:${Math.min(100, u / l * 100)}%"></i></div><span class="mute ${r < 0 ? 'down' : ''}">${r < 0 ? 'Passaste ' + eur(-r) : 'Sobram ' + eur(r)}</span></button>`; }).join('')}</section><button class="btn alt" data-a="budget">Novo limite</button>`
-      : `<div class="empty"><h2>Define um limite</h2><p>Escolhe uma categoria e quanto queres gastar, no máximo, por mês.</p><button class="btn" data-a="budget">Criar orçamento</button></div>`}</div>`;
+    return `<header class="hero"><div class="wrap">${top('Planos')}${mnav()}${bs.length ? `${bigEur(Math.abs(left), 's')}<p class="sub">${left < 0 ? 'acima do limite' : 'ainda podes gastar'}, de ${eur(lim)}</p>` : ''}</div></header>${demoBar()}<div class="wrap">
+      ${bs.length ? `<section><h2>Limites do mês</h2>${bs.map(([c, l]) => { const u = cs[c] || 0, r = l - u; return `<button class="cat" data-a="budget" data-c="${esc(c)}"><p><span>${esc(c)}</span><span>${eur(u)} de ${eur(l)}</span></p><div class="track ${r < 0 ? 'over' : ''}"><i style="width:${Math.min(100, u / l * 100)}%"></i></div><span class="mute ${r < 0 ? 'down' : ''}">${r < 0 ? 'Passaste ' + eur(-r) : 'Sobram ' + eur(r)}</span></button>`; }).join('')}</section><button class="btn alt" data-a="budget">Novo limite</button>`
+      : `<div class="empty"><h2>Define um limite</h2><p>Escolhe uma categoria e quanto queres gastar, no máximo, por mês.</p><button class="btn" data-a="budget">Criar limite</button></div>`}${goalsBox()}</div>`;
   },
   invest() {
     const t = total(), ses = session(), g = (c, b) => `${sgn(c)}${b ? ` (${pct(c / b)})` : ''}`;
@@ -186,7 +216,7 @@ const V = {
       ${S.ops.length ? `<div class="pair">${ses ? `<div><span>${ses.day === today() ? 'Ganho hoje' : 'Última sessão, ' + dShort(ses.day)}</span><b>${sgn(ses.g)}</b></div>` : ''}<div><span>Ganho este mês</span><b>${sgn(t.month)}</b></div><div><span>Ganho total</span><b>${g(t.gain, t.bought)}</b></div></div>` : ''}</div></header>${demoBar()}<div class="wrap">
       ${S.ops.length ? `<section><div class="hd"><h2>Evolução</h2><span class="mute" id="tip" aria-live="polite"></span></div><div class="chart"><svg id="line" role="img" aria-label="Valor da carteira e dinheiro investido nos últimos 12 meses"></svg></div><div class="leg"><span>Valor</span><span>Investido</span></div></section>` : ''}
       <section>${S.hold.length ? `<h2>Os teus ativos</h2>${qNote()}${S.hold.map(h => { const s = stats(h.id), p = priceAt(h.id, today()), u = unitsAt(h.id, today()); return `<div class="hold"><button class="row" data-a="hold" data-id="${esc(h.id)}"><span class="t"><b>${esc(h.name)}</b><span>${dec(u)} un.${p ? ` · ${dec(p.p)} € a ${dShort(p.d)}${p.live ? ', ' + new Date(p.u).toLocaleTimeString('pt-PT', {hour: '2-digit', minute: '2-digit'}) : ''}` : ''}</span></span><span class="amt">${eur(s.val)}<span class="${s.gain < 0 ? 'down' : 'up'}">${g(s.gain, s.bought)}</span></span></button><div class="acts"><button data-a="price" data-id="${esc(h.id)}">${h.isin ? 'Escrever preço' : 'Atualizar preço'}</button><button data-a="op" data-h="${esc(h.id)}">Comprar ou vender</button></div></div>`; }).join('')}<button class="btn alt" data-a="op" data-h="">Adicionar ativo</button>`
-      : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}</section></div>`;
+      : `<div class="empty"><h2>Acompanha o que investes</h2><p>Regista cada compra com o valor e o preço por unidade. A app calcula quanto estás a ganhar.</p><button class="btn" data-a="op">Registar primeira compra</button></div>`}<button class="btn alt" data-a="sim">Simular o futuro</button></section></div>`;
   }
 };
 function qNote() {
@@ -200,30 +230,34 @@ function rows() {
   return l.map(t => (t.d !== d ? `<p class="day">${dName(d = t.d)}</p>` : '') + txRow(t, t.n ? t.c : t.k === 'in' ? 'Entrada' : 'Despesa')).join('') || `<div class="empty"><h2>Nada por aqui</h2><p>${f ? 'Nenhum movimento corresponde à procura.' : 'Ainda não há movimentos neste mês.'}</p></div>`;
 }
 function draw() {
+  if (locked) return;
   view.innerHTML = V[tab]();
-  $('#tabs').innerHTML = [['home', 'Início', 'home'], ['list', 'Movimentos', 'list'], 0, ['budget', 'Orçamentos', 'target'], ['invest', 'Investir', 'trend']].map(t => t ? `<button data-a="tab" data-t="${t[0]}" ${t[0] === tab ? 'aria-current="page"' : ''}>${ic(t[2])}${t[1]}</button>` : `<button class="add" data-a="add" aria-label="${tab === 'invest' ? 'Registar compra ou venda' : 'Adicionar movimento'}">${ic('plus')}</button>`).join('');
+  $('#tabs').innerHTML = [['home', 'Início', 'home'], ['list', 'Movimentos', 'list'], 0, ['budget', 'Planos', 'target'], ['invest', 'Investir', 'trend']].map(t => t ? `<button data-a="tab" data-t="${t[0]}" ${t[0] === tab ? 'aria-current="page"' : ''}>${ic(t[2])}${t[1]}</button>` : `<button class="add" data-a="add" aria-label="${tab === 'invest' ? 'Registar compra ou venda' : 'Adicionar movimento'}">${ic('plus')}</button>`).join('');
   line();
 }
 function line() {
-  const el = $('#line'); if (!el) return;
   const now = today(), first = S.ops.reduce((m, o) => o.d < m ? o.d : m, now).slice(0, 7);
   const pts = [];
   for (let m = addM(now.slice(0, 7), -11); m <= now.slice(0, 7); m = addM(m, 1)) if (m >= first) { const d = m === now.slice(0, 7) ? now : m + '-' + p2(lastDay(m)); pts.push([m, sum(S.hold, h => valueAt(h.id, d)), sum(S.hold, h => netAt(h.id, d))]); }
-  const W = el.clientWidth, H = 190, L = 6, R = W - 10, max = Math.max(1, ...pts.flatMap(p => [p[1], p[2]])) * 1.08, min = Math.min(0, ...pts.map(p => p[2]));
+  plot($('#line'), $('#tip'), pts); plot($('#wealth'), $('#wtip'), wealthPts());
+}
+function plot(el, tip, pts) {
+  if (!el) return;
+  const W = el.clientWidth, H = 190, L = 6, R = W - 10, max = Math.max(1, ...pts.flatMap(p => [p[1], p[2]])) * 1.08, min = Math.min(0, ...pts.flatMap(p => [p[1], p[2]]));
   const x = i => pts.length < 2 ? (L + R) / 2 : L + i * (R - L) / (pts.length - 1), y = v => 160 - (v - min) / (max - min) * 150;
   const path = k => pts.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[k]).toFixed(1)).join('');
   const n = pts.length - 1, step = Math.max(1, Math.ceil(pts.length / 6));
   el.setAttribute('viewBox', `0 0 ${W} ${H}`);
   el.innerHTML = `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/><path d="${path(1)}L${x(n)} ${y(0)}L${x(0)} ${y(0)}Z" fill="var(--act)" opacity=".1"/><path d="${path(2)}" fill="none" stroke="var(--mute)" stroke-width="2" stroke-dasharray="5 5"/><path d="${path(1)}" fill="none" stroke="var(--act)" stroke-width="3" stroke-linejoin="round"/>
     ${pts.map((p, i) => (n - i) % step ? '' : `<text x="${x(i)}" y="184" font-size="13" fill="var(--mute)" text-anchor="${i === n && n ? 'end' : i || !n ? 'middle' : 'start'}">${mName(p[0], {month: 'short'})}</text>`).join('')}
-    <line id="cx" y1="4" y2="160" stroke="var(--mute)"/><circle id="cp" r="5.5" fill="var(--act)" stroke="var(--bg)" stroke-width="2"/>`;
-  const pick = i => { const p = pts[i], c = $('#cx'), o = $('#cp'); c.setAttribute('x1', x(i)); c.setAttribute('x2', x(i)); o.setAttribute('cx', x(i)); o.setAttribute('cy', y(p[1])); $('#tip').textContent = `${mName(p[0], {month: 'short'})} ${p[0].slice(0, 4)}: ${eur(p[1])}`; };
+    <line class="cx" y1="4" y2="160" stroke="var(--mute)"/><circle class="cp" r="5.5" fill="var(--act)" stroke="var(--bg)" stroke-width="2"/>`;
+  const pick = i => { const p = pts[i], c = el.querySelector('.cx'), o = el.querySelector('.cp'); c.setAttribute('x1', x(i)); c.setAttribute('x2', x(i)); o.setAttribute('cx', x(i)); o.setAttribute('cy', y(p[1])); tip.textContent = `${mName(p[0], {month: 'short'})} ${p[0].slice(0, 4)}: ${eur(p[1])}`; };
   el.onpointermove = el.onpointerdown = e => pick(Math.max(0, Math.min(n, Math.round((e.clientX - el.getBoundingClientRect().left - L) / (R - L) * n))));
   pick(n);
 }
 
 /* ---------- folhas ---------- */
-let submit = null;
+let submit = null, locked = false;
 const head = t => `<div class="hd"><h2 id="sheet-title">${t}</h2><button type="button" class="x" data-a="close" aria-label="Fechar">${ic('x')}</button></div>`;
 function open(html, fn) { submit = fn; sheet.innerHTML = fn ? `<form novalidate autocomplete="off">${html}<p class="err" role="alert" hidden></p><button class="btn">Guardar</button><div id="extra"></div></form>` : `<div class="pad">${html}</div>`; fit(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 const extra = h => { $('#extra').innerHTML = h; };
@@ -282,9 +316,57 @@ function holdSheet(h) {
   open(head(esc(h.name)) + field('Nome', 'name', h.name) + autoSel(h.isin || ''), f => { need(f.name.trim(), 'Escreve um nome.'); put('hold', {...h, name: f.name.trim(), isin: f.isin}); return 'Ativo atualizado.'; });
   extra(`<section><h2>Operações</h2>${l.map(o => `<button type="button" class="row" data-a="op-edit" data-id="${esc(o.id)}"><span class="t"><b>${o.k === 's' ? 'Venda' : 'Compra'}</b><span>${dt(o.d).toLocaleDateString('pt-PT')} · ${dec(o.q)} un. a ${dec(o.p)} €</span></span><span class="amt">${eur(cost(o))}</span></button>`).join('') || '<p class="mute">Sem operações.</p>'}</section><button type="button" class="btn bad" data-a="del-hold" data-id="${esc(h.id)}">Apagar ativo</button>`);
 }
+function simulate() {
+  const c = num($('#f-c0').value, true), m = num($('#f-pm').value, true), y = Number($('#f-y').value), o = $('#simout'); $('#yl').textContent = y === 1 ? '1 ano' : y + ' anos';
+  if (!(c >= 0 && m >= 0)) { o.innerHTML = '<p class="err">Escreve os dois valores, nem que seja 0.</p>'; return; }
+  const put = c + m * y * 12, L = [['O que tu investes', put], ['Cenário fraco, 3% por ano', future(c, m, y, .03)], ['Cenário médio, 6% por ano', future(c, m, y, .06)], ['Cenário bom, 9% por ano', future(c, m, y, .09)]], max = L[3][1] || 1;
+  const r0 = v => Math.round(v).toLocaleString('pt-PT', {useGrouping: 'always'}) + ' €';
+  o.innerHTML = L.map(([n, v]) => `<div class="cat"><p><span>${n}</span><span>${r0(v)}</span></p><div class="track"><i style="width:${v / max * 100}%"></i></div></div>`).join('');
+}
+/* ---------- PIN ---------- */
+// Bloqueia o ecrã; não cifra os dados. Fica só neste aparelho, fora das cópias.
+const PKEY = 'carteira-pin';
+let mode = '', typed = '', firstPin = '', hiddenAt = 0, busy = false;
+const pinData = () => { try { const p = JSON.parse(localStorage.getItem(PKEY)); return p?.h ? p : null; } catch { return null; } };
+async function hash(pin, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return [...new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000}, k, 256))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function keypad(m, msg = '') {
+  mode = m; typed = ''; const el = $('#lock');
+  if (m === 'open') { locked = true; view.innerHTML = ''; if (sheet.open) sheet.close(); $('#toast').hidden = true; }
+  const t = {open: 'Escreve o teu PIN', off: 'Escreve o PIN atual', new: 'Escolhe um PIN de 4 números', again: 'Repete o PIN'}[m];
+  el.innerHTML = `<div><h1>${t}</h1><p class="dots" aria-hidden="true">${'<i></i>'.repeat(4)}</p><p class="msg" role="alert">${msg}</p><div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<button data-a="key" data-k="${k}">${k}</button>`).join('')}<button class="txt" data-a="${m === 'open' ? 'forgot' : 'key'}" data-k="esc">${m === 'open' ? 'Esqueci-me' : 'Cancelar'}</button><button data-a="key" data-k="0">0</button><button class="txt" data-a="key" data-k="del">Apagar</button></div></div>`;
+  el.hidden = false; view.inert = $('#tabs').inert = true;
+}
+function unlock() { locked = false; mode = ''; $('#lock').hidden = true; $('#lock').innerHTML = ''; view.inert = $('#tabs').inert = false; draw(); }
+async function press(k) {
+  if (busy || !mode) return;
+  if (k === 'esc') return unlock();
+  typed = k === 'del' ? typed.slice(0, -1) : (typed + k).slice(0, 4);
+  document.querySelectorAll('.dots i').forEach((d, i) => d.classList.toggle('on', i < typed.length));
+  if (typed.length < 4) return;
+  busy = true;
+  try {
+    if (mode === 'new') { firstPin = typed; keypad('again'); }
+    else if (mode === 'again') {
+      if (typed !== firstPin) return keypad('new', 'Os dois PIN não são iguais. Tenta outra vez.');
+      const s = uid() + uid(), h = await hash(typed, s); localStorage.setItem(PKEY, JSON.stringify({s, h, n: 0, w: 0})); unlock(); toast('PIN ativado.');
+    } else {
+      const p = pinData(); if (!p) return unlock();
+      if (Date.now() < p.w) return keypad(mode, `Espera ${Math.ceil((p.w - Date.now()) / 1000)} segundos.`);
+      if (await hash(typed, p.s) === p.h) { const off = mode === 'off'; if (off) localStorage.removeItem(PKEY); else localStorage.setItem(PKEY, JSON.stringify({...p, n: 0, w: 0})); unlock(); if (off) toast('PIN desativado.'); }
+      else { p.n = (p.n || 0) + 1; if (p.n % 5 === 0) p.w = Date.now() + 30000; localStorage.setItem(PKEY, JSON.stringify(p)); keypad(mode, p.n % 5 === 0 ? 'Muitas tentativas. Espera 30 segundos.' : 'PIN errado.'); }
+    }
+  } catch { unlockFail(); } finally { busy = false; }
+}
+const unlockFail = () => { if (mode === 'open') keypad('open', 'Não foi possível verificar o PIN. Tenta outra vez.'); else { unlock(); toast('Não foi possível guardar o PIN.'); } };
+document.addEventListener('keydown', e => { if (mode && !sheet.open) { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); } });
+
 function settings() {
   open(head('Definições') + `<button class="row" data-a="open"><span class="t"><b>Saldo inicial</b><span>O que tinhas antes do primeiro registo</span></span><span class="amt">${eur(S.open)}</span></button>
     <button class="row" data-a="newcat"><span class="t"><b>Nova categoria de despesa</b><span>${esc(S.cats.join(', ') || 'Junta uma às que já existem')}</span></span>${ic('plus')}</button>
+    <button class="row" data-a="${pinData() ? 'pin-off' : 'pin'}"><span class="t"><b>PIN ao abrir</b><span>${pinData() ? 'Ativo. Toca para desativar' : 'Pede 4 números para entrar'}</span></span><span class="amt">${pinData() ? 'Ligado' : 'Desligado'}</span></button>
     <section><h2>Todos os meses</h2>${S.rec.map(r => `<div class="row"><span class="t"><b>${esc(r.n || r.c)}</b><span>Dia ${r.day} · ${sgn(r.k === 'in' ? r.a : -r.a)}</span></span><button class="lk" data-a="del" data-l="rec" data-id="${esc(r.id)}">Parar</button></div>`).join('') || '<p class="mute">Ativa «Repetir todos os meses» ao criar um movimento.</p>'}</section>
     <section><h2>Cópia de segurança</h2><p class="mute">Os dados estão só neste aparelho. Se apagares a app, perdes o que não tiveres exportado.</p>
     <button class="btn" data-a="export">Exportar cópia</button><button class="btn alt" data-a="csv">Exportar movimentos para Excel (CSV)</button><button class="btn alt" data-a="import">Importar cópia</button><button class="btn bad" data-a="wipe">Apagar todos os dados</button></section>`);
@@ -318,6 +400,31 @@ const A = {
       put('prices', {id: old?.id || uid(), h: h.id, d: t, p: v}); return 'Preço atualizado.';
     });
   },
+  goal(d) {
+    const g = S.goals.find(x => x.id === d.id);
+    open(head(g ? 'Editar objetivo' : 'Novo objetivo') + moneyIn(g ? inp(g.a) : '', 'Valor do objetivo em euros') + field('Nome', 'n', g?.n, 'type="text" placeholder="Ex.: Férias"') + (g ? '' : field('Já tens reservado (€, opcional)', 's', '', 'inputmode="decimal" placeholder="0,00"')) + field('Até quando (opcional)', 'by', g?.by, 'type="month"'), f => {
+      const a = Math.round(num(f.a, true) * 100), sv = g ? g.s : f.s.trim() ? Math.round(num(f.s, true) * 100) : 0;
+      need(a > 0, 'Escreve quanto queres juntar.'); need(f.n.trim(), 'Escreve o nome do objetivo.'); need(sv >= 0, 'Escreve quanto já tens reservado, por exemplo 50.'); need(!f.by || /^\d{4}-\d\d$/.test(f.by), 'A data tem de ter o formato 2027-07.'); need(!f.by || f.by >= today().slice(0, 7), 'Escolhe um mês a partir de agora.');
+      put('goals', {id: g?.id || uid(), n: f.n.trim(), a, s: sv, by: f.by}); return g ? 'Objetivo atualizado.' : 'Objetivo criado.';
+    });
+    if (g) extra(`<button type="button" class="btn bad" data-a="del" data-l="goals" data-id="${esc(g.id)}">Apagar objetivo</button>`);
+  },
+  save(d) {
+    const g = S.goals.find(x => x.id === d.id), up = d.w === '1';
+    open(head(up ? 'Reservar dinheiro' : 'Libertar dinheiro') + `<p class="mute">${esc(g.n)}. ${up ? `Tens ${eur(Math.max(0, cashNow() - reserved()))} livres.` : `Tens ${eur(g.s)} reservados.`} O saldo não muda.</p>` + moneyIn('', 'Valor em euros'), f => {
+      const a = Math.round(num(f.a, true) * 100); need(a > 0, 'Escreve um valor, por exemplo 50.'); need(up || a <= g.s, 'Não tens tanto reservado neste objetivo.'); need(!up || a <= cashNow() - reserved(), 'Não tens tanto dinheiro livre.');
+      put('goals', {...g, s: g.s + (up ? a : -a)}); return up ? 'Dinheiro reservado.' : 'Dinheiro libertado.';
+    });
+  },
+  sim() {
+    open(head('Simular o futuro') + `<div class="two">${field('Já investido (€)', 'c0', inp(total().val), 'inputmode="decimal"')}${field('Por mês (€)', 'pm', '200', 'inputmode="decimal"')}</div><label class="f"><span>Durante <b id="yl"></b></span><input id="f-y" type="range" min="1" max="40" value="20"></label><div id="simout" aria-live="polite"></div>
+      <p class="mute" style="margin-top:14px">São contas com uma subida igual todos os anos. Na realidade o valor sobe e desce, e podes perder dinheiro. Não inclui impostos, comissões nem inflação.</p>`); simulate();
+  },
+  pin() { sheet.close(); keypad('new'); },
+  'pin-off'() { sheet.close(); keypad('off'); },
+  key(d) { press(d.k); },
+  forgot() { confirmSheet('Esqueceste-te do PIN?', 'Por segurança, só é possível entrar apagando os dados deste aparelho. Depois podes importar a tua última cópia de segurança.', 'Apagar dados e entrar', 'forgot2'); },
+  forgot2() { sheet.close(); try { localStorage.removeItem(PKEY); } catch {} broken = false; S = blank(); save(); unlock(); },
   bill(d) {
     const b = S.bills.find(x => x.id === d.id), ym = today().slice(0, 7), from = b?.from || ym;
     const ms = [...new Set([from, ym, addM(ym, 1)])].sort();
@@ -346,7 +453,7 @@ const A = {
   'del-budget'(d) { sheet.close(); undoable('Limite apagado.', () => { delete S.budgets[d.c]; }); },
   del(d) {
     if (d.l === 'ops') { const o = S.ops.find(x => x.id === d.id), rest = S.ops.filter(x => x.id !== d.id && x.h === o.h); if (rest.some(s => s.k === 's' && sum(rest.filter(x => x.d <= s.d), x => x.k === 's' ? -x.q : x.q) < -1e-6)) { const e = sheet.querySelector('.err'); e.textContent = 'Apaga primeiro a venda que usa estas unidades.'; e.hidden = false; return; } }
-    sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.', bills: 'Conta apagada. Os pagamentos já feitos mantêm-se.'}[d.l], () => del(d.l, d.id));
+    sheet.close(); undoable({tx: 'Movimento apagado.', ops: 'Operação apagada.', rec: 'Já não se repete.', goals: 'Objetivo apagado. O dinheiro ficou livre.', bills: 'Conta apagada. Os pagamentos já feitos mantêm-se.'}[d.l], () => del(d.l, d.id));
   },
   'del-hold'(d) { sheet.close(); undoable('Ativo apagado.', () => { for (const l of ['ops', 'prices']) S[l].filter(o => o.h === d.id).forEach(o => del(l, o.id)); del('hold', d.id); }); },
   open() { open(head('Saldo inicial') + `<p class="mute">Quanto dinheiro tinhas antes do primeiro registo na app.</p>` + moneyIn(S.open ? inp(S.open) : '', 'Saldo inicial em euros'), f => { const a = num(f.a, true); need(a >= 0, 'Escreve o saldo, por exemplo 850,00.'); S.open = Math.round(a * 100); return 'Saldo guardado.'; }); },
@@ -370,6 +477,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'f-h') { $('#nw').hidden = !!e.target.value; $('#f-p').dataset.auto = '1'; }
   if (e.target.id === 'f-isin' && $('#nw')) { const n = $('#f-name'), v = AUTO.find(a => a[0] === e.target.value); if (!n.value || AUTO.some(a => a[1] === n.value)) n.value = v ? v[1] : ''; $('#f-p').dataset.auto = '1'; }
   if (e.target.id === 'f-p') e.target.dataset.auto = ''; else if (['f-h', 'f-isin', 'f-d'].includes(e.target.id)) suggest();
+  if ($('#simout')) return simulate();
   const er = sheet.querySelector('.err'); if (er) er.hidden = true;
   calc();
 });
@@ -394,6 +502,7 @@ function sample() {
   });
   s.prices.push({id: uid(), u: u++, h: 'sp500', d: now, p: 105.6});
   s.bills.push({id: 'propinas', u: 1, n: 'Propinas', a: 19000, c: 'Educação', day: 8, from: ym, to: ''});
+  s.goals.push({id: 'ferias', u: 1, n: 'Férias', a: 100000, s: 35000, by: addM(ym, 7)});
   s.budgets = {Supermercado: 15000, Restaurantes: 4000, Lazer: 5000, Compras: 6000};
   return s;
 }
@@ -422,7 +531,8 @@ sheet.addEventListener('close', () => { if (stale) { stale = false; draw(); } })
 
 /* ---------- arranque ---------- */
 try { takeQ(JSON.parse(localStorage.getItem(QKEY))); } catch {}
-load(); recurring(); draw();
+load(); recurring(); if (pinData()) keypad('open'); else draw();
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (pinData() && !locked && Date.now() - hiddenAt > 60000) keypad('open'); });
 let day = today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) quotes(); });
 if (!DEMO) { quotes(); setInterval(() => { if (!document.hidden) quotes(); }, 60000); }
